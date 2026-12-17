@@ -109,6 +109,7 @@ type Session struct {
 	Tmux        string    `json:"tmux,omitempty"`
 	Spawner     string    `json:"spawner,omitempty"` // tmux pane of the remote-control spawner that runs it
 	Busy        bool      `json:"busy,omitempty"`
+	Waiting     bool      `json:"waiting,omitempty"`  // shows a dialog and waits for an answer
 	LiveName    string    `json:"liveName,omitempty"` // the running process's name, which the phone shows
 	Locked      bool      `json:"-"`                  // Codex thread-writer lock is held by a live process
 	procStart   string    // re-checked before signalling PID
@@ -284,6 +285,7 @@ func (st *Store) session(path string, fi os.FileInfo, m meta) *Session {
 	for _, r := range recs {
 		if alive(r.PID, r.ProcStart) {
 			s.PID, s.procStart, s.Busy, s.LiveName = r.PID, r.ProcStart, r.Status == "busy", r.Name
+			s.Waiting = r.Status == "waiting"
 			// A spawner's sessions run headless (sdk-cli) and inherit the
 			// spawner's TMUX_PANE, so that pane shows the spawner, not them.
 			switch {

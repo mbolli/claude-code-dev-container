@@ -390,6 +390,21 @@ command prints, nothing when it prints nothing. `note` is appended to every
 message. The entrypoint starts the watch; its log is `/tmp/watch.log`.
 `sessel watch -once -n` prints what the sources would send.
 
+### Reminders
+
+`sessel remind <when> <text>` sets a reminder that comes back to the session
+that set it (`CLAUDE_CODE_SESSION_ID`); `-to` sends it to an inbox or another
+session instead. `<when>` is `2027-01-20` (09:00), `"2027-01-20 14:30"` or
+`"in 3d"` (m, h, d, w); `-every day|week|month|quarter|year` repeats it, and a
+month-end date stays at month end. `sessel watch` delivers due reminders the
+way it delivers inbox messages, except that an ordinary session keeps its own
+name. A reminder stays until its session has taken it: sessel checks that the
+transcript grew after typing, since a dialog can open between the check and
+the paste. `sessel reminders` lists them, `sessel remind -rm <id>` removes one.
+Each is a file in `~/.config/sessel/reminders/`; a `flock` on
+`~/.config/sessel/.lock` keeps sessel watch and the sessions that call send
+and remind from overwriting each other.
+
 ## Multi-account pools (`clauth`)
 
 [clauth](https://github.com/uwuclxdy/clauth) manages multiple Claude Code and

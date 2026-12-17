@@ -1,7 +1,7 @@
 package main
 
-// sessel watch: every 30 seconds it delivers what waits in the inbox queues,
-// and runs each source in ~/.config/sessel/watch.json that is due. A source
+// sessel watch: every 30 seconds it delivers what waits in the inbox queues
+// and the due reminders, and runs each source in ~/.config/sessel/watch.json that is due. A source
 // turns what it finds into a message for its inbox: "grafana" the newly
 // firing alert rules, "command" whatever a command prints.
 
@@ -126,7 +126,13 @@ func cmdWatch(args []string) error {
 			logf("%v", err)
 		}
 		if !*dry {
-			drainAll()
+			if unlock, err := lockState(); err != nil {
+				logf("%v", err)
+			} else {
+				drainAll()
+				deliverReminders(time.Now())
+				unlock()
+			}
 		}
 		st := loadWatchState(statePath)
 		for _, src := range sources {
@@ -217,6 +223,11 @@ func runSource(src source, ss *sourceState, dry bool) error {
 		fmt.Printf("--- %s -> inbox %s\n%s\n", src.Name, src.Inbox, msg)
 		return nil
 	}
+	unlock, err := lockState()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	in, err := loadInbox(src.Inbox, expandHome(src.Dir))
 	if err != nil {
 		return err

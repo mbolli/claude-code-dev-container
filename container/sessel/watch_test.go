@@ -74,6 +74,9 @@ func TestDialogShown(t *testing.T) {
 	if !dialogShown(" Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel") {
 		t.Error("permission dialog not recognised")
 	}
+	if !dialogShown("  Teach auto mode about your environment?\n    Continue\n  ↑/↓ to navigate · space to toggle · esc to cancel") {
+		t.Error("auto-mode setup dialog not recognised")
+	}
 }
 
 func TestDeliverQueuesBehindEarlierMessages(t *testing.T) {

@@ -30,6 +30,10 @@ const usage = `sessel: Claude Code, Codex and Antigravity sessions on this conta
   sessel send [-C dir] <inbox> <text|->   type a message into a named long-lived session
                                           (started in dir on first use, queued while it works)
   sessel inbox                            the named sessions, their state and queues
+  sessel remind [-to inbox|session] [-every day|week|month|quarter|year] <when> <text|->
+                                          remind this session (or -to) at 2027-01-20, "2027-01-20 14:30", "in 3d"
+  sessel remind -rm <id>                  remove a reminder
+  sessel reminders                        the pending reminders
   sessel watch [-once [-n]]               deliver queued messages, feed ~/.config/sessel/watch.json's sources in
   sessel accounts                         clauth accounts, fallback chains and usage windows
 
@@ -71,6 +75,10 @@ func main() {
 		err = cmdSend(args)
 	case "inbox":
 		err = cmdInbox(args)
+	case "remind":
+		err = cmdRemind(args)
+	case "reminders":
+		err = cmdReminders(args)
 	case "accounts":
 		fmt.Print(renderAccountsBody(loadClauthStatus(), 100, plainStyle{}))
 	case "-h", "--help", "help":

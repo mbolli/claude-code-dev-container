@@ -25,6 +25,15 @@ type inbox struct {
 	UUID  string   `json:"uuid,omitempty"`
 	Dir   string   `json:"dir"`
 	Queue []string `json:"queue,omitempty"`
+	// Plain: an ordinary session (a reminder's target), not an inbox. It keeps
+	// its own name and tmux session, and is never started fresh.
+	Plain bool `json:"-"`
+}
+
+// sessionTarget wraps an existing session so a message reaches it the way
+// one reaches an inbox.
+func sessionTarget(s *Session) *inbox {
+	return &inbox{Name: s.Title, UUID: s.UUID, Dir: s.Cwd, Plain: true}
 }
 
 var inboxNameOK = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -94,7 +103,12 @@ func allInboxes() []*inbox {
 
 // tmuxSession is where sessel starts the inbox; '@' keeps it apart from the
 // <repo> and <repo>-<uuid8> sessions, as for codex and agy.
-func (in *inbox) tmuxSession() string { return in.Name + "@inbox" }
+func (in *inbox) tmuxSession() string {
+	if in.Plain {
+		return tmuxName(in.Dir) + "-" + in.UUID[:8] // as ResumeDetached names it
+	}
+	return in.Name + "@inbox"
+}
 
 // session is the inbox's session as the store sees it: by the remembered
 // uuid, else the Claude running in the tmux session sessel started it in.
@@ -165,8 +179,10 @@ const (
 	stepRename        // type /rename <name>, then the message
 )
 
-func plan(v inboxView, name string) (step, string) {
+func plan(v inboxView, name string, plain bool) (step, string) {
 	switch {
+	case plain && !v.Found:
+		return stepQueue, "queued: the session is gone"
 	case !v.Found && v.TmuxExists:
 		return stepQueue, "queued: the session is starting"
 	case !v.Found:
@@ -181,7 +197,7 @@ func plan(v inboxView, name string) (step, string) {
 		return stepQueue, "queued: the session is working"
 	case v.Dialog:
 		return stepQueue, "queued: the session waits for an answer"
-	case v.Name != name:
+	case !plain && v.Name != name:
 		return stepRename, "renamed back to " + name + " and typed in"
 	}
 	return stepType, "typed in"
@@ -195,20 +211,25 @@ func (in *inbox) try(msg string) (how string, ok bool, err error) {
 	if s != nil {
 		v.Dead, v.InTmux, v.Busy, v.Name = s.State == Dead, s.State == LiveTmux && s.Tmux != "", s.Busy, s.LiveName
 		if v.InTmux && !v.Dead && !v.Busy {
-			v.Dialog = waitsForAnswer(s.Tmux)
+			v.Dialog = s.Waiting || waitsForAnswer(s.Tmux)
 		}
 	}
-	st, how := plan(v, in.Name)
+	st, how := plan(v, in.Name, in.Plain)
 	// --name makes the name the user's, which sessel upgrade and rebind keep;
 	// --remote-control NAME alone gives way to an automatic title.
 	argv := []string{"claude", "--name", in.Name, "--remote-control", in.Name}
+	if in.Plain {
+		argv = []string{"claude", "--remote-control", s.Title} // as ResumeDetached
+	}
 	switch st {
 	case stepQueue:
 		return how, false, nil
 	case stepStart:
 		return how, true, ensureSession(ts, in.Dir, append(argv, msg)...)
 	case stepResume, stepResumeIn:
-		KeepName(s, in.Name)
+		if !in.Plain {
+			KeepName(s, in.Name)
+		}
 		argv = append(argv, "--resume", s.UUID, msg)
 		if st == stepResume {
 			return how, true, ensureSession(ts, s.Cwd, argv...)
@@ -224,7 +245,27 @@ func (in *inbox) try(msg string) (how string, ok bool, err error) {
 		}
 		time.Sleep(2 * time.Second)
 	}
-	return how, true, typeInto(s.Tmux, msg)
+	before := fileSize(s.File)
+	if err := typeInto(s.Tmux, msg); err != nil {
+		return how, false, err
+	}
+	// A dialog that opened after the check swallows the message without a
+	// trace; a submitted one lands in the transcript within a second or two.
+	for i := 0; i < 20; i++ {
+		if fileSize(s.File) > before {
+			return how, true, nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return "queued: typed in, but the session did not take it", false, nil
+}
+
+func fileSize(p string) int64 {
+	fi, err := os.Stat(p)
+	if err != nil {
+		return -1
+	}
+	return fi.Size()
 }
 
 // waitsForAnswer is true while the pane shows a permission or question
@@ -237,8 +278,11 @@ func waitsForAnswer(target string) bool {
 	return dialogShown(string(out))
 }
 
+// dialogShown backs up the registry's "waiting", which a dialog Claude opens
+// on its own (such as "Teach auto mode about your environment?") may not set.
 func dialogShown(screen string) bool {
-	for _, marker := range []string{"Do you want", "Esc to cancel", "Enter to select"} {
+	screen = strings.ToLower(screen)
+	for _, marker := range []string{"do you want", "esc to cancel", "enter to select", "to navigate"} {
 		if strings.Contains(screen, marker) {
 			return true
 		}
@@ -284,6 +328,11 @@ func cmdSend(args []string) error {
 	if strings.TrimSpace(msg) == "" {
 		return fmt.Errorf("nothing to send")
 	}
+	unlock, err := lockState()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	in, err := loadInbox(fl.Arg(0), *dir)
 	if err != nil {
 		return err

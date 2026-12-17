@@ -23,8 +23,18 @@ func TestPlanAfterANight(t *testing.T) {
 		{"moved to a spawner, no pane", inboxView{Found: true, Name: "ops"}, stepQueue},
 	}
 	for _, c := range cases {
-		if got, how := plan(c.v, "ops"); got != c.want {
+		if got, how := plan(c.v, "ops", false); got != c.want {
 			t.Errorf("%s: got step %d (%s), want %d", c.name, got, how, c.want)
 		}
+	}
+}
+
+func TestPlanPlainSession(t *testing.T) {
+	v := inboxView{Found: true, InTmux: true, Name: "an automatic title"}
+	if got, how := plan(v, "ZWEIUNDEINS BOOKINGS", true); got != stepType {
+		t.Errorf("an ordinary session got step %d (%s), want typed in without a rename", got, how)
+	}
+	if got, _ := plan(inboxView{}, "x", true); got != stepQueue {
+		t.Errorf("a vanished session got step %d, want it kept for later", got)
 	}
 }

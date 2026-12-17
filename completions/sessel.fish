@@ -12,6 +12,8 @@ complete -c sessel -n __fish_use_subcommand -a upgrade -d 'restart idle spawners
 complete -c sessel -n __fish_use_subcommand -a json -d 'every session as JSON'
 complete -c sessel -n __fish_use_subcommand -a send -d 'type a message into a named long-lived session'
 complete -c sessel -n __fish_use_subcommand -a inbox -d 'named sessions, their state and queues'
+complete -c sessel -n __fish_use_subcommand -a remind -d 'remind this session (or -to) at a date'
+complete -c sessel -n __fish_use_subcommand -a reminders -d 'the pending reminders'
 complete -c sessel -n __fish_use_subcommand -a watch -d 'deliver queued messages, run watch.json sources'
 complete -c sessel -n '__fish_seen_subcommand_from send' -a '(ls ~/.config/sessel/inbox 2>/dev/null | string replace .json "")'
 complete -c sessel -n '__fish_seen_subcommand_from open peek rename rm resolve' -a '(__dev_complete_sessions)'
