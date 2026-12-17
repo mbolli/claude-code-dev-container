@@ -92,3 +92,24 @@ func TestInboxName(t *testing.T) {
 		t.Fatal("a path got through as inbox name")
 	}
 }
+
+func TestDueAt(t *testing.T) {
+	loc := zurich()
+	src := source{At: "03:00"}
+	day := func(d, h, m int) time.Time { return time.Date(2026, 12, d, h, m, 0, 0, loc) }
+	cases := []struct {
+		last, now time.Time
+		want      bool
+	}{
+		{day(17, 3, 1), day(17, 12, 0), false}, // ran this morning
+		{day(16, 3, 1), day(17, 2, 59), false}, // not yet 03:00
+		{day(16, 3, 1), day(17, 3, 0), true},
+		{day(14, 3, 1), day(17, 9, 0), true}, // tower was down at 03:00: catch up
+		{time.Time{}, day(17, 9, 0), true},
+	}
+	for i, c := range cases {
+		if got := due(src, c.last, c.now); got != c.want {
+			t.Errorf("case %d: got %v, want %v", i, got, c.want)
+		}
+	}
+}

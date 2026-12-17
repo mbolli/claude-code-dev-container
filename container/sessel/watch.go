@@ -24,15 +24,17 @@ type source struct {
 	Name  string `json:"name"`
 	Kind  string `json:"kind"` // grafana or command
 	Inbox string `json:"inbox"`
-	Dir   string `json:"dir"`   // where the inbox starts its session
-	Every string `json:"every"` // how often it runs, default 2m
-	Note  string `json:"note"`  // appended to every message, e.g. what the session may do
+	Dir   string `json:"dir"`          // where the inbox starts its session
+	Every string `json:"every"`        // how often it runs, default 2m
+	At    string `json:"at,omitempty"` // instead of every: once a day at HH:MM, Europe/Zurich
+	Note  string `json:"note"`         // appended to every message, e.g. what the session may do
 
 	URL       string `json:"url,omitempty"`       // grafana
 	TokenFile string `json:"tokenFile,omitempty"` // grafana: a Viewer service-account token
 	Repeat    string `json:"repeat,omitempty"`    // grafana: report a firing rule again after this, default 6h
 
 	Command string `json:"command,omitempty"` // command: sh -c, run in Dir; its stdout is the message
+	Timeout string `json:"timeout,omitempty"` // command: how long it may run, default 5m
 }
 
 type sourceState struct {
@@ -71,13 +73,30 @@ func loadSources(path string) ([]source, error) {
 		case s.Kind != "grafana" && s.Kind != "command":
 			return nil, fmt.Errorf("%s: source %s: kind %q (use grafana or command)", path, s.Name, s.Kind)
 		}
-		for _, d := range []string{s.Every, s.Repeat} {
+		if _, err := time.Parse("15:04", s.At); s.At != "" && err != nil {
+			return nil, fmt.Errorf("%s: source %s: at %q: use HH:MM", path, s.Name, s.At)
+		}
+		for _, d := range []string{s.Every, s.Repeat, s.Timeout} {
 			if _, err := time.ParseDuration(d); d != "" && err != nil {
 				return nil, fmt.Errorf("%s: source %s: %w", path, s.Name, err)
 			}
 		}
 	}
 	return cfg.Sources, nil
+}
+
+// due says whether a source should run now: daily at src.At, else every src.Every.
+func due(src source, last, now time.Time) bool {
+	if src.At == "" {
+		return now.Sub(last) >= duration(src.Every, 2*time.Minute)
+	}
+	at, err := time.ParseInLocation("15:04", src.At, zurich())
+	if err != nil {
+		return false
+	}
+	now = now.In(zurich())
+	today := time.Date(now.Year(), now.Month(), now.Day(), at.Hour(), at.Minute(), 0, 0, zurich())
+	return !now.Before(today) && last.Before(today)
 }
 
 func duration(s string, def time.Duration) time.Duration {
@@ -141,7 +160,7 @@ func cmdWatch(args []string) error {
 				ss = &sourceState{}
 				st[src.Name] = ss
 			}
-			if !*once && time.Since(ss.LastRun) < duration(src.Every, 2*time.Minute) {
+			if !*once && !due(src, ss.LastRun, time.Now()) {
 				continue
 			}
 			if err := runSource(src, ss, *dry); err != nil {
@@ -199,7 +218,7 @@ func runSource(src source, ss *sourceState, dry bool) error {
 			reported = append(reported, n)
 		}
 	case "command":
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), duration(src.Timeout, 5*time.Minute))
 		defer cancel()
 		c := exec.CommandContext(ctx, "sh", "-c", src.Command)
 		c.Dir = expandHome(src.Dir)
