@@ -27,6 +27,10 @@ const usage = `sessel: Claude Code, Codex and Antigravity sessions on this conta
                                           create /develop/<name>, git init, and serve or start
   sessel serve [-n] [-status]             keep a Claude spawner per recent repo, for the phone
   sessel upgrade [-n]                     restart idle spawners and sessions on the newest claude
+  sessel send [-C dir] <inbox> <text|->   type a message into a named long-lived session
+                                          (started in dir on first use, queued while it works)
+  sessel inbox                            the named sessions, their state and queues
+  sessel watch [-once [-n]]               deliver queued messages, feed ~/.config/sessel/watch.json's sources in
   sessel accounts                         clauth accounts, fallback chains and usage windows
 
 <id> is a session uuid, a session_01… or cse_01… id, or a claude.ai/code URL.
@@ -61,6 +65,12 @@ func main() {
 		err = cmdServe(args)
 	case "upgrade":
 		err = cmdUpgrade(args)
+	case "watch":
+		err = cmdWatch(args)
+	case "send":
+		err = cmdSend(args)
+	case "inbox":
+		err = cmdInbox(args)
 	case "accounts":
 		fmt.Print(renderAccountsBody(loadClauthStatus(), 100, plainStyle{}))
 	case "-h", "--help", "help":

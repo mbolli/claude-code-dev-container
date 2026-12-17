@@ -1,0 +1,322 @@
+package main
+
+// An inbox is a named, long-lived Claude session that messages are delivered
+// to: typed into its prompt while it sits idle, queued while it works or shows
+// a dialog, resuming it when it is stopped and starting it on first use.
+// sessel send delivers by hand or from scripts; sessel watch drains the queues
+// and feeds its sources in.
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"text/tabwriter"
+	"time"
+)
+
+type inbox struct {
+	Name  string   `json:"-"`
+	UUID  string   `json:"uuid,omitempty"`
+	Dir   string   `json:"dir"`
+	Queue []string `json:"queue,omitempty"`
+}
+
+var inboxNameOK = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+func inboxDir() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "sessel", "inbox")
+}
+
+// loadInbox reads the inbox called name; dir is where a new one starts.
+func loadInbox(name, dir string) (*inbox, error) {
+	if !inboxNameOK.MatchString(name) {
+		return nil, fmt.Errorf("inbox name %q: use letters, digits, - and _", name)
+	}
+	in := &inbox{Name: name}
+	b, err := os.ReadFile(filepath.Join(inboxDir(), name+".json"))
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(b, in); err != nil {
+			return nil, fmt.Errorf("inbox %s: %w", name, err)
+		}
+	case os.IsNotExist(err):
+		if dir == "" {
+			return nil, fmt.Errorf("no inbox %q yet; give the folder it starts in with -C", name)
+		}
+	default:
+		return nil, err
+	}
+	if in.Dir == "" {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return nil, err
+		}
+		in.Dir = abs
+	}
+	return in, nil
+}
+
+func (in *inbox) save() error {
+	if err := os.MkdirAll(inboxDir(), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(in, "", "  ")
+	if err != nil {
+		return err
+	}
+	p := filepath.Join(inboxDir(), in.Name+".json")
+	if err := os.WriteFile(p+".tmp", b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(p+".tmp", p)
+}
+
+func allInboxes() []*inbox {
+	files, _ := filepath.Glob(filepath.Join(inboxDir(), "*.json"))
+	var out []*inbox
+	for _, f := range files {
+		if in, err := loadInbox(strings.TrimSuffix(filepath.Base(f), ".json"), ""); err == nil {
+			out = append(out, in)
+		}
+	}
+	return out
+}
+
+// tmuxSession is where sessel starts the inbox; '@' keeps it apart from the
+// <repo> and <repo>-<uuid8> sessions, as for codex and agy.
+func (in *inbox) tmuxSession() string { return in.Name + "@inbox" }
+
+// session is the inbox's session as the store sees it: by the remembered
+// uuid, else the Claude running in the tmux session sessel started it in.
+func (in *inbox) session(store *Store) *Session {
+	if in.UUID != "" {
+		if s := store.Get(in.UUID); s != nil {
+			return s
+		}
+	}
+	for _, s := range store.Sessions {
+		if strings.HasPrefix(s.Tmux, in.tmuxSession()+":") && s.AgentName() == AgentClaude {
+			in.UUID = s.UUID
+			return s
+		}
+	}
+	return nil
+}
+
+// deliver hands msg to the session, or queues it behind earlier messages
+// while the session cannot take it, and says which.
+func (in *inbox) deliver(msg string) (string, error) {
+	if len(in.Queue) > 0 {
+		in.Queue = append(in.Queue, msg)
+		return "queued behind earlier messages", nil
+	}
+	how, ok, err := in.try(msg)
+	if err == nil && !ok {
+		in.Queue = append(in.Queue, msg)
+	}
+	return how, err
+}
+
+// drain delivers the oldest queued message if the session takes it now; one
+// per call, so the session's status has caught up before the next.
+func (in *inbox) drain() (bool, error) {
+	if len(in.Queue) == 0 {
+		return false, nil
+	}
+	_, ok, err := in.try(in.Queue[0])
+	if err != nil || !ok {
+		return false, err
+	}
+	in.Queue = in.Queue[1:]
+	return true, nil
+}
+
+// What the inbox's session looks like right now, and what to do about a
+// message. Kept apart from tmux and the store, so the cases a night brings
+// (restart, upgrade, rebind, a new auto title) are tested in inbox_test.go.
+type inboxView struct {
+	Found      bool   // a session with the inbox's uuid, or in its tmux session
+	TmuxExists bool   // tmux session <name>@inbox exists
+	Dead       bool   // its claude process is gone
+	InTmux     bool   // it runs in a tmux pane sessel can type into
+	Busy       bool   // it is working on a turn
+	Dialog     bool   // it shows a permission or question dialog
+	Name       string // the running process's name, which the phone shows
+}
+
+type step int
+
+const (
+	stepQueue    step = iota
+	stepStart         // new session in a new tmux session
+	stepResume        // resume in a new tmux session
+	stepResumeIn      // resume in a new window of the leftover tmux session
+	stepType          // type the message in
+	stepRename        // type /rename <name>, then the message
+)
+
+func plan(v inboxView, name string) (step, string) {
+	switch {
+	case !v.Found && v.TmuxExists:
+		return stepQueue, "queued: the session is starting"
+	case !v.Found:
+		return stepStart, "started"
+	case v.Dead && v.TmuxExists:
+		return stepResumeIn, "resumed in a new window" // rebind's `exec bash` outlives claude
+	case v.Dead:
+		return stepResume, "resumed"
+	case !v.InTmux:
+		return stepQueue, "queued: the session runs outside tmux"
+	case v.Busy:
+		return stepQueue, "queued: the session is working"
+	case v.Dialog:
+		return stepQueue, "queued: the session waits for an answer"
+	case v.Name != name:
+		return stepRename, "renamed back to " + name + " and typed in"
+	}
+	return stepType, "typed in"
+}
+
+// try delivers msg if the session can take it now (ok true), else says why not.
+func (in *inbox) try(msg string) (how string, ok bool, err error) {
+	ts := in.tmuxSession()
+	s := in.session(mustLoad())
+	v := inboxView{Found: s != nil, TmuxExists: hasTmuxSession(ts)}
+	if s != nil {
+		v.Dead, v.InTmux, v.Busy, v.Name = s.State == Dead, s.State == LiveTmux && s.Tmux != "", s.Busy, s.LiveName
+		if v.InTmux && !v.Dead && !v.Busy {
+			v.Dialog = waitsForAnswer(s.Tmux)
+		}
+	}
+	st, how := plan(v, in.Name)
+	// --name makes the name the user's, which sessel upgrade and rebind keep;
+	// --remote-control NAME alone gives way to an automatic title.
+	argv := []string{"claude", "--name", in.Name, "--remote-control", in.Name}
+	switch st {
+	case stepQueue:
+		return how, false, nil
+	case stepStart:
+		return how, true, ensureSession(ts, in.Dir, append(argv, msg)...)
+	case stepResume, stepResumeIn:
+		KeepName(s, in.Name)
+		argv = append(argv, "--resume", s.UUID, msg)
+		if st == stepResume {
+			return how, true, ensureSession(ts, s.Cwd, argv...)
+		}
+		args := append([]string{"new-window", "-t", "=" + ts + ":", "-c", s.Cwd}, argv...)
+		if out, err := tmuxCmd(args...).CombinedOutput(); err != nil {
+			return how, false, fmt.Errorf("tmux: %s", strings.TrimSpace(string(out)))
+		}
+		return how, true, nil
+	case stepRename:
+		if err := typeInto(s.Tmux, "/rename "+in.Name); err != nil {
+			return how, false, err
+		}
+		time.Sleep(2 * time.Second)
+	}
+	return how, true, typeInto(s.Tmux, msg)
+}
+
+// waitsForAnswer is true while the pane shows a permission or question
+// dialog, where Enter would pick an option instead of sending a message.
+func waitsForAnswer(target string) bool {
+	out, err := tmuxCmd("capture-pane", "-p", "-t", target, "-S", "-30").Output()
+	if err != nil {
+		return true
+	}
+	return dialogShown(string(out))
+}
+
+func dialogShown(screen string) bool {
+	for _, marker := range []string{"Do you want", "Esc to cancel", "Enter to select"} {
+		if strings.Contains(screen, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// typeInto pastes msg as one bracketed paste, so its newlines do not submit
+// it line by line, then presses Enter.
+func typeInto(target, msg string) error {
+	const buf = "sessel-inbox"
+	load := tmuxCmd("load-buffer", "-b", buf, "-")
+	load.Stdin = strings.NewReader(msg)
+	if out, err := load.CombinedOutput(); err != nil {
+		return fmt.Errorf("tmux load-buffer: %s", strings.TrimSpace(string(out)))
+	}
+	if out, err := tmuxCmd("paste-buffer", "-d", "-p", "-b", buf, "-t", target).CombinedOutput(); err != nil {
+		return fmt.Errorf("tmux paste-buffer: %s", strings.TrimSpace(string(out)))
+	}
+	time.Sleep(time.Second) // the TUI folds a long paste before it takes Enter
+	if out, err := tmuxCmd("send-keys", "-t", target, "Enter").CombinedOutput(); err != nil {
+		return fmt.Errorf("tmux send-keys: %s", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func cmdSend(args []string) error {
+	fl := flag.NewFlagSet("send", flag.ExitOnError)
+	dir := fl.String("C", "", "folder a new inbox starts its session in")
+	fl.Parse(args)
+	if fl.NArg() != 2 {
+		return fmt.Errorf("usage: sessel send [-C dir] <inbox> <text|->")
+	}
+	msg := fl.Arg(1)
+	if msg == "-" {
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		msg = string(b)
+	}
+	msg = strings.TrimRight(msg, "\n")
+	if strings.TrimSpace(msg) == "" {
+		return fmt.Errorf("nothing to send")
+	}
+	in, err := loadInbox(fl.Arg(0), *dir)
+	if err != nil {
+		return err
+	}
+	how, err := in.deliver(msg)
+	if err != nil {
+		return err
+	}
+	fmt.Println(how)
+	return in.save()
+}
+
+func cmdInbox(args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("usage: sessel inbox")
+	}
+	ins := allInboxes()
+	sort.Slice(ins, func(i, j int) bool { return ins[i].Name < ins[j].Name })
+	store := mustLoad()
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "INBOX\tFOLDER\tSTATE\tQUEUED\tNAME\tUUID")
+	for _, in := range ins {
+		state, title, uuid := "none yet", "-", "-"
+		if s := in.session(store); s != nil {
+			state, title, uuid = s.State.String(), oneLine(s.Title, 40), s.UUID
+			if s.LiveName != "" {
+				title = oneLine(s.LiveName, 40)
+			}
+			if s.Busy {
+				state += ", working"
+			}
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n", in.Name, in.Dir, state, len(in.Queue), title, uuid)
+	}
+	return w.Flush()
+}

@@ -134,6 +134,10 @@ su dev -c "cd $WORKDIR && tmux new-session -d -s rc \
 su dev -c "sessel serve" >/tmp/serve.log 2>&1 || true
 su dev -c "while sleep 3600; do sessel serve; sessel upgrade; done" >>/tmp/serve.log 2>&1 &
 
+# Inbox queues and watch.json's sources, such as Grafana's alerts for the ops
+# session (README "Inboxes").
+su dev -c "while :; do sessel watch; sleep 60; done" >>/tmp/watch.log 2>&1 &
+
 # Expire scratchpad files after 14 days; mindepth 4 keeps each scratchpad itself.
 su dev -c "while sleep 86400; do
   find /tmp/claude-99 -xdev -type f -mtime +14 -delete

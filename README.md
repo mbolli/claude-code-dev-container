@@ -350,6 +350,46 @@ Tunables, as environment variables read by the entrypoint:
 
 `cat /tmp/rebind.log` in the container shows the last run.
 
+### Inboxes: named sessions that messages go to
+
+An inbox is one long-lived Claude session under a fixed name, in a fixed
+folder, that scripts and watchers send messages to. `sessel send [-C dir]
+<inbox> <text|->` types the message into its prompt while it sits idle, and
+queues it while the session works or shows a permission dialog (Enter would
+pick an option there). A stopped session is resumed with the message; the
+first message starts it in `dir`. The session stays the same, so it remembers
+earlier messages. `sessel inbox` lists them; their state is in
+`~/.config/sessel/inbox/<name>.json`.
+
+Sessel finds the session by its uuid, so a resume under another tmux name
+(`sessel upgrade`, rebind after a restart) does not lose it. It starts and
+resumes with `--name <inbox>`, which makes the name the user's: Claude
+otherwise replaces a `--remote-control` name with an automatic title, and
+upgrade and rebind keep only user names. If the name changed anyway, sessel
+types `/rename <inbox>` before the next message. `TestPlanAfterANight` covers
+these cases.
+
+`sessel watch` delivers the queued messages every 30 seconds and runs the
+sources in `~/.config/sessel/watch.json` when they are due:
+
+```json
+{"sources": [
+  {"name": "libretto-grafana", "kind": "grafana", "inbox": "ops", "dir": "/develop/host",
+   "every": "2m", "url": "https://grafana.libretto.ch",
+   "tokenFile": "~/.config/grafana-libretto-token", "repeat": "6h",
+   "note": "Find out what is behind it, read-only ..."},
+  {"name": "nightly", "kind": "command", "inbox": "ops", "dir": "/develop/host",
+   "every": "24h", "command": "./scripts/check.sh"}
+]}
+```
+
+A `grafana` source sends the newly firing alert rules, each again after
+`repeat` at the earliest; its token belongs to a Viewer service account
+(`sessel-watch` on grafana.libretto.ch). A `command` source sends what the
+command prints, nothing when it prints nothing. `note` is appended to every
+message. The entrypoint starts the watch; its log is `/tmp/watch.log`.
+`sessel watch -once -n` prints what the sources would send.
+
 ## Multi-account pools (`clauth`)
 
 [clauth](https://github.com/uwuclxdy/clauth) manages multiple Claude Code and
