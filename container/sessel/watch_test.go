@@ -71,6 +71,9 @@ func TestDialogShown(t *testing.T) {
 	if dialogShown("  ⏵⏵ auto mode on (shift+tab to cycle)") {
 		t.Error("idle prompt taken for a dialog")
 	}
+	if dialogShown("  Do you want me to bump Go to 1.27.5 and rebuild the ten VPS apps?\n❯ \n  ⏵⏵ auto mode on") {
+		t.Error("a reply asking a question taken for a dialog")
+	}
 	if !dialogShown(" Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel") {
 		t.Error("permission dialog not recognised")
 	}
@@ -141,5 +144,16 @@ func TestInboxNames(t *testing.T) {
 	}
 	if got := (&inbox{Name: "2und1.ch"}).tmuxSession(); got != "2und1_ch@inbox" {
 		t.Errorf("tmux session %q", got)
+	}
+}
+
+func TestDraftShown(t *testing.T) {
+	idle := "● done\n──────\n❯ \n──────\n  ⏵⏵ auto mode on"
+	draft := "● Do you want me to bump Go?\n──────\n❯ yes, bump Go and fix the comparison\n──────\n  ⏵⏵ auto mode on"
+	if draftShown(idle) {
+		t.Error("an empty prompt taken for a draft")
+	}
+	if !draftShown(draft) {
+		t.Error("unsent text in the prompt not noticed")
 	}
 }

@@ -21,6 +21,7 @@ func TestPlanAfterANight(t *testing.T) {
 		{"working", inboxView{Found: true, InTmux: true, Busy: true, Name: "ops"}, stepQueue},
 		{"permission dialog", inboxView{Found: true, InTmux: true, Dialog: true, Name: "ops"}, stepQueue},
 		{"moved to a spawner, no pane", inboxView{Found: true, Name: "ops"}, stepQueue},
+		{"you are typing in it", inboxView{Found: true, InTmux: true, Draft: true, Name: "ops"}, stepQueue},
 	}
 	for _, c := range cases {
 		if got, how := plan(c.v, "ops", false); got != c.want {

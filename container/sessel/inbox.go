@@ -177,6 +177,7 @@ type inboxView struct {
 	InTmux     bool   // it runs in a tmux pane sessel can type into
 	Busy       bool   // it is working on a turn
 	Dialog     bool   // it shows a permission or question dialog
+	Draft      bool   // its prompt holds unsent text, which a paste would join
 	Name       string // the running process's name, which the phone shows
 }
 
@@ -209,6 +210,8 @@ func plan(v inboxView, name string, plain bool) (step, string) {
 		return stepQueue, "queued: the session is working"
 	case v.Dialog:
 		return stepQueue, "queued: the session waits for an answer"
+	case v.Draft:
+		return stepQueue, "queued: someone is typing in the session"
 	case !plain && v.Name != name:
 		return stepRename, "renamed back to " + name + " and typed in"
 	}
@@ -228,7 +231,9 @@ func (in *inbox) try(msg string) (how string, ok bool, err error) {
 	if s != nil {
 		v.Dead, v.InTmux, v.Busy, v.Name = s.State == Dead, s.State == LiveTmux && s.Tmux != "", s.Busy, s.LiveName
 		if v.InTmux && !v.Dead && !v.Busy {
-			v.Dialog = s.Waiting || waitsForAnswer(s.Tmux)
+			screen, err := tmuxCmd("capture-pane", "-p", "-t", s.Tmux, "-S", "-30").Output()
+			v.Dialog = s.Waiting || err != nil || dialogShown(string(screen))
+			v.Draft = err == nil && draftShown(string(screen))
 		}
 	}
 	st, how := plan(v, in.Name, in.Plain)
@@ -291,21 +296,25 @@ func fileSize(p string) int64 {
 	return fi.Size()
 }
 
-// waitsForAnswer is true while the pane shows a permission or question
-// dialog, where Enter would pick an option instead of sending a message.
-func waitsForAnswer(target string) bool {
-	out, err := tmuxCmd("capture-pane", "-p", "-t", target, "-S", "-30").Output()
-	if err != nil {
-		return true
-	}
-	return dialogShown(string(out))
-}
-
 // dialogShown backs up the registry's "waiting", which a dialog Claude opens
 // on its own (such as "Teach auto mode about your environment?") may not set.
+// draftShown is true when the prompt line (the last one starting with ❯)
+// holds text someone has typed and not sent.
+func draftShown(screen string) bool {
+	lines := strings.Split(screen, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		if rest, ok := strings.CutPrefix(l, "❯"); ok {
+			return strings.TrimSpace(strings.Trim(rest, "\u00a0")) != ""
+		}
+	}
+	return false
+}
+
 func dialogShown(screen string) bool {
+	// Only dialog footers: a reply that asks "Do you want me to …" is no dialog.
 	screen = strings.ToLower(screen)
-	for _, marker := range []string{"do you want", "esc to cancel", "enter to select", "to navigate"} {
+	for _, marker := range []string{"esc to cancel", "enter to select", "to navigate"} {
 		if strings.Contains(screen, marker) {
 			return true
 		}
