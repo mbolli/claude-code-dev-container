@@ -113,3 +113,33 @@ func TestDueAt(t *testing.T) {
 		}
 	}
 }
+
+func TestParseRouted(t *testing.T) {
+	out := []byte(`{"inbox":"libretto","dir":"/develop/libretto","message":"Go 1.27.4 -> 1.27.5"}
+
+{"inbox":"ops","dir":"/develop/host","message":"reboot"}
+`)
+	msgs, err := parseRouted(out)
+	if err != nil || len(msgs) != 2 || msgs[0].Inbox != "libretto" || msgs[1].Message != "reboot" {
+		t.Fatalf("got %v, %v", msgs, err)
+	}
+	if _, err := parseRouted([]byte("Security check: 3 new\n")); err == nil {
+		t.Fatal("plain text accepted as routed output")
+	}
+}
+
+func TestInboxNames(t *testing.T) {
+	for _, ok := range []string{"ops", "2und1.ch", "nfsen-ng", "unterwegs.2und1.ch"} {
+		if !inboxNameOK.MatchString(ok) {
+			t.Errorf("%q refused", ok)
+		}
+	}
+	for _, bad := range []string{"../etc", ".hidden", "a/b", ""} {
+		if inboxNameOK.MatchString(bad) {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if got := (&inbox{Name: "2und1.ch"}).tmuxSession(); got != "2und1_ch@inbox" {
+		t.Errorf("tmux session %q", got)
+	}
+}

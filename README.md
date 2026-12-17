@@ -383,6 +383,16 @@ sources in `~/.config/sessel/watch.json` when they are due:
 ]}
 ```
 
+A source runs `every` so often (default 2m) or once a day `at` "HH:MM"
+(Europe/Zurich), catching up when tower was down at that time. A `command`
+source may run for `timeout` (default 5m). With `"routed": true` it prints one
+JSON line per message, `{"inbox", "dir", "message"}`, and each goes to its own
+inbox, started in `dir` on first use; the nightly security check
+(`/develop/host/ops-check`) sends each project's findings to the session named
+after its repo this way. A new inbox adopts the newest session in its folder
+that already has its name. One round of the watch starts or resumes at most two
+sessions; further messages wait in their queues.
+
 A `grafana` source sends the newly firing alert rules, each again after
 `repeat` at the earliest; its token belongs to a Viewer service account
 (`sessel-watch` on grafana.libretto.ch). A `command` source sends what the

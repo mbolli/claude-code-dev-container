@@ -36,7 +36,8 @@ func sessionTarget(s *Session) *inbox {
 	return &inbox{Name: s.Title, UUID: s.UUID, Dir: s.Cwd, Plain: true}
 }
 
-var inboxNameOK = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+// Dots are allowed so an inbox can carry a repo's name, such as 2und1.ch.
+var inboxNameOK = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 
 func inboxDir() string {
 	dir, err := os.UserConfigDir()
@@ -49,7 +50,7 @@ func inboxDir() string {
 // loadInbox reads the inbox called name; dir is where a new one starts.
 func loadInbox(name, dir string) (*inbox, error) {
 	if !inboxNameOK.MatchString(name) {
-		return nil, fmt.Errorf("inbox name %q: use letters, digits, - and _", name)
+		return nil, fmt.Errorf("inbox name %q: use letters, digits, ., - and _", name)
 	}
 	in := &inbox{Name: name}
 	b, err := os.ReadFile(filepath.Join(inboxDir(), name+".json"))
@@ -107,11 +108,12 @@ func (in *inbox) tmuxSession() string {
 	if in.Plain {
 		return tmuxName(in.Dir) + "-" + in.UUID[:8] // as ResumeDetached names it
 	}
-	return in.Name + "@inbox"
+	return tmuxUnsafe.ReplaceAllString(in.Name, "_") + "@inbox"
 }
 
 // session is the inbox's session as the store sees it: by the remembered
-// uuid, else the Claude running in the tmux session sessel started it in.
+// uuid, else the Claude running in the tmux session sessel started it in,
+// else the newest session in its folder that already carries its name.
 func (in *inbox) session(store *Store) *Session {
 	if in.UUID != "" {
 		if s := store.Get(in.UUID); s != nil {
@@ -120,6 +122,16 @@ func (in *inbox) session(store *Store) *Session {
 	}
 	for _, s := range store.Sessions {
 		if strings.HasPrefix(s.Tmux, in.tmuxSession()+":") && s.AgentName() == AgentClaude {
+			in.UUID = s.UUID
+			return s
+		}
+	}
+	if in.Plain {
+		return nil
+	}
+	for _, s := range store.Sessions { // newest first
+		if s.AgentName() == AgentClaude && filepath.Clean(s.Cwd) == filepath.Clean(in.Dir) &&
+			(s.LiveName == in.Name || strings.EqualFold(s.Title, in.Name)) {
 			in.UUID = s.UUID
 			return s
 		}
@@ -203,6 +215,11 @@ func plan(v inboxView, name string, plain bool) (step, string) {
 	return stepType, "typed in"
 }
 
+// startsLeft caps how many sessions one round of sessel watch starts or
+// resumes, so a nightly report for a dozen projects does not start a dozen
+// Claudes at once; the rest wait in their queues. Negative: no cap.
+var startsLeft = -1
+
 // try delivers msg if the session can take it now (ok true), else says why not.
 func (in *inbox) try(msg string) (how string, ok bool, err error) {
 	ts := in.tmuxSession()
@@ -220,6 +237,12 @@ func (in *inbox) try(msg string) (how string, ok bool, err error) {
 	argv := []string{"claude", "--name", in.Name, "--remote-control", in.Name}
 	if in.Plain {
 		argv = []string{"claude", "--remote-control", s.Title} // as ResumeDetached
+	}
+	if st == stepStart || st == stepResume || st == stepResumeIn {
+		if startsLeft == 0 {
+			return "queued: enough sessions started this round", false, nil
+		}
+		startsLeft--
 	}
 	switch st {
 	case stepQueue:

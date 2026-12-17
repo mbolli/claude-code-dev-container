@@ -35,6 +35,9 @@ type source struct {
 
 	Command string `json:"command,omitempty"` // command: sh -c, run in Dir; its stdout is the message
 	Timeout string `json:"timeout,omitempty"` // command: how long it may run, default 5m
+	// command: each output line is {"inbox", "dir", "message"}, one message per
+	// inbox, so one source can feed several sessions.
+	Routed bool `json:"routed,omitempty"`
 }
 
 type sourceState struct {
@@ -144,6 +147,7 @@ func cmdWatch(args []string) error {
 		if err != nil {
 			logf("%v", err)
 		}
+		startsLeft = 2
 		if !*dry {
 			if unlock, err := lockState(); err != nil {
 				logf("%v", err)
@@ -227,6 +231,9 @@ func runSource(src source, ss *sourceState, dry bool) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", src.Command, err)
 		}
+		if src.Routed {
+			return deliverRouted(src, out, dry, &ss.LastRun, now)
+		}
 		msg = strings.TrimSpace(string(out))
 	}
 	if !dry {
@@ -268,6 +275,74 @@ func runSource(src source, ss *sourceState, dry bool) error {
 	}
 	logf("%s -> inbox %s: %s", src.Name, src.Inbox, how)
 	return in.save()
+}
+
+type routedMsg struct {
+	Inbox   string `json:"inbox"`
+	Dir     string `json:"dir"`
+	Message string `json:"message"`
+}
+
+// deliverRouted hands each line of a routed command's output to its inbox.
+// A line that does not parse is an error, and nothing is delivered then.
+func deliverRouted(src source, out []byte, dry bool, lastRun *time.Time, now time.Time) error {
+	msgs, err := parseRouted(out)
+	if err != nil {
+		return err
+	}
+	if !dry {
+		*lastRun = now
+	}
+	if len(msgs) == 0 {
+		return nil
+	}
+	if !dry {
+		unlock, err := lockState()
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+	for _, m := range msgs {
+		text := strings.TrimSpace(m.Message)
+		if src.Note != "" {
+			text += "\n\n" + strings.TrimSpace(src.Note)
+		}
+		if dry {
+			fmt.Printf("--- %s -> inbox %s (%s)\n%s\n", src.Name, m.Inbox, m.Dir, text)
+			continue
+		}
+		in, err := loadInbox(m.Inbox, expandHome(m.Dir))
+		if err != nil {
+			logf("%s: %v", src.Name, err)
+			continue
+		}
+		how, err := in.deliver(text)
+		if err != nil {
+			logf("%s -> inbox %s: %v", src.Name, m.Inbox, err)
+			continue
+		}
+		logf("%s -> inbox %s: %s", src.Name, m.Inbox, how)
+		if err := in.save(); err != nil {
+			logf("%s: %v", src.Name, err)
+		}
+	}
+	return nil
+}
+
+func parseRouted(out []byte) ([]routedMsg, error) {
+	var msgs []routedMsg
+	for i, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var m routedMsg
+		if err := json.Unmarshal([]byte(line), &m); err != nil || m.Inbox == "" || strings.TrimSpace(m.Message) == "" {
+			return nil, fmt.Errorf("routed output line %d is not {\"inbox\", \"dir\", \"message\"}: %.80s", i+1, line)
+		}
+		msgs = append(msgs, m)
+	}
+	return msgs, nil
 }
 
 func zurich() *time.Location {
