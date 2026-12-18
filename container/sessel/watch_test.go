@@ -156,4 +156,12 @@ func TestDraftShown(t *testing.T) {
 	if !draftShown(draft) {
 		t.Error("unsent text in the prompt not noticed")
 	}
+	suggestion := "● done\n──────\n\x1b[39m❯\u00a0\x1b[2mfix the FuzzCoreActions failure\x1b[0m\n──────"
+	if draftShown(suggestion) {
+		t.Error("Claude's dimmed prompt suggestion taken for a draft")
+	}
+	typed := "● done\n──────\n\x1b[39m❯\u00a0\x1b[39myes, bump Go\x1b[0m\n──────"
+	if !draftShown(typed) {
+		t.Error("coloured unsent text not noticed")
+	}
 }

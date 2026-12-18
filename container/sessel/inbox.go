@@ -18,6 +18,8 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 type inbox struct {
@@ -282,8 +284,8 @@ func (in *inbox) try(msg string) (how string, ok bool, err error) {
 			}
 		}
 		if v.InTmux && !v.Dead && !v.Busy {
-			screen, err := tmuxCmd("capture-pane", "-p", "-t", s.Tmux, "-S", "-30").Output()
-			v.Dialog = s.Waiting || err != nil || dialogShown(string(screen))
+			screen, err := tmuxCmd("capture-pane", "-p", "-e", "-t", s.Tmux, "-S", "-30").Output()
+			v.Dialog = s.Waiting || err != nil || dialogShown(ansi.Strip(string(screen)))
 			v.Draft = err == nil && draftShown(string(screen))
 		}
 	}
@@ -369,12 +371,16 @@ func fileSize(p string) int64 {
 
 // dialogShown backs up the registry's "waiting", which a dialog Claude opens
 // on its own (such as "Teach auto mode about your environment?") may not set.
+// Claude Code shows its suggested next prompt dimmed (SGR 2) until it is reset.
+var dimmed = regexp.MustCompile(`\x1b\[2m[^\x1b]*`)
+
 // draftShown is true when the prompt line (the last one starting with ❯)
-// holds text someone has typed and not sent.
+// holds text someone has typed and not sent. screen carries the pane's colours,
+// so a dimmed suggestion does not count.
 func draftShown(screen string) bool {
 	lines := strings.Split(screen, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
-		l := strings.TrimSpace(lines[i])
+		l := strings.TrimSpace(ansi.Strip(dimmed.ReplaceAllString(lines[i], "")))
 		if rest, ok := strings.CutPrefix(l, "❯"); ok {
 			return strings.TrimSpace(strings.Trim(rest, "\u00a0")) != ""
 		}
