@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // The cases a night brings: sessel upgrade resumes the session under another
 // tmux name, a container restart leaves it stopped or rebind's shell behind,
@@ -20,7 +23,10 @@ func TestPlanAfterANight(t *testing.T) {
 		{"claude exited, rebind's shell stays", inboxView{Found: true, Dead: true, TmuxExists: true}, stepResumeIn},
 		{"working", inboxView{Found: true, InTmux: true, Busy: true, Name: "ops"}, stepQueue},
 		{"permission dialog", inboxView{Found: true, InTmux: true, Dialog: true, Name: "ops"}, stepQueue},
-		{"moved to a spawner, no pane", inboxView{Found: true, Name: "ops"}, stepQueue},
+		{"under a spawner, idle for an hour", inboxView{Found: true, Outside: true, IdleFor: time.Hour, Name: "ops"}, stepMove},
+		{"under a spawner, used 2 minutes ago", inboxView{Found: true, Outside: true, IdleFor: 2 * time.Minute, Name: "ops"}, stepQueue},
+		{"under a spawner, working", inboxView{Found: true, Outside: true, Busy: true, Name: "ops"}, stepQueue},
+		{"no pane and no process sessel knows", inboxView{Found: true, Name: "ops"}, stepQueue},
 		{"your own session, in capitals", inboxView{Found: true, InTmux: true, Name: "OPS"}, stepType},
 		{"you are typing in it", inboxView{Found: true, InTmux: true, Draft: true, Name: "ops"}, stepQueue},
 	}
@@ -66,5 +72,13 @@ func TestNamedSessionAliases(t *testing.T) {
 	in := &inbox{Name: "2und1.ch", Aliases: []string{"ZWEIUNDEINS"}}
 	if got := namedSession([]*Session{b, z}, in.names()...); got == nil || got.UUID != "z" {
 		t.Fatalf("got %v, want the ZWEIUNDEINS session and not ZWEIUNDEINS BOOKINGS", got)
+	}
+}
+
+func TestNamedSessionFindsAStoppedOneByItsRegistryName(t *testing.T) {
+	// LIBRETTO's transcript title is its first prompt; only the registry keeps the name.
+	l := &Session{UUID: "l", Agent: AgentClaude, Title: "what php commits? whats the state", LastName: "LIBRETTO", State: Dead}
+	if got := namedSession([]*Session{l}, "libretto"); got == nil {
+		t.Fatal("a stopped session known only by its registry name was not found")
 	}
 }

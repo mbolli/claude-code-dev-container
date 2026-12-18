@@ -141,9 +141,11 @@ func (in *inbox) session(store *Store) *Session {
 
 func (in *inbox) names() []string { return append([]string{in.Name}, in.Aliases...) }
 
+// hasName matches the names a session goes by: while it runs, after it
+// stopped (the registry keeps it), and its transcript title.
 func hasName(s *Session, names ...string) bool {
 	for _, n := range names {
-		if strings.EqualFold(s.LiveName, n) || strings.EqualFold(s.Title, n) {
+		if strings.EqualFold(s.LiveName, n) || strings.EqualFold(s.LastName, n) || strings.EqualFold(s.Title, n) {
 			return true
 		}
 	}
@@ -202,10 +204,12 @@ func (in *inbox) drain() (bool, error) {
 // message. Kept apart from tmux and the store, so the cases a night brings
 // (restart, upgrade, rebind, a new auto title) are tested in inbox_test.go.
 type inboxView struct {
-	Found      bool   // a session with the inbox's uuid, or in its tmux session
-	TmuxExists bool   // tmux session <name>@inbox exists
-	Dead       bool   // its claude process is gone
-	InTmux     bool   // it runs in a tmux pane sessel can type into
+	Found      bool // a session with the inbox's uuid, or in its tmux session
+	TmuxExists bool // tmux session <name>@inbox exists
+	Dead       bool // its claude process is gone
+	InTmux     bool // it runs in a tmux pane sessel can type into
+	Outside    bool // it runs without a pane sessel can type into (a spawner's)
+	IdleFor    time.Duration
 	Busy       bool   // it is working on a turn
 	Dialog     bool   // it shows a permission or question dialog
 	Draft      bool   // its prompt holds unsent text, which a paste would join
@@ -221,6 +225,7 @@ const (
 	stepResumeIn      // resume in a new window of the leftover tmux session
 	stepType          // type the message in
 	stepRename        // type /rename <name>, then the message
+	stepMove          // stop it and resume it in tmux with the message, as sessel open does
 )
 
 func plan(v inboxView, name string, plain bool) (step, string) {
@@ -235,6 +240,10 @@ func plan(v inboxView, name string, plain bool) (step, string) {
 		return stepResumeIn, "resumed in a new window" // rebind's `exec bash` outlives claude
 	case v.Dead:
 		return stepResume, "resumed"
+	case v.Outside && (v.Busy || v.Dialog || v.IdleFor < moveAfter):
+		return stepQueue, "queued: the session runs outside tmux and was in use in the last 10 minutes"
+	case v.Outside:
+		return stepMove, "moved into tmux and resumed"
 	case !v.InTmux:
 		return stepQueue, "queued: the session runs outside tmux"
 	case v.Busy:
@@ -249,6 +258,10 @@ func plan(v inboxView, name string, plain bool) (step, string) {
 	return stepType, "typed in"
 }
 
+// moveAfter: a session outside tmux is moved in only after this long idle,
+// as sessel upgrade waits before it restarts one.
+const moveAfter = 10 * time.Minute
+
 // startsLeft caps how many sessions one round of sessel watch starts or
 // resumes, so a nightly report for a dozen projects does not start a dozen
 // Claudes at once; the rest wait in their queues. Negative: no cap.
@@ -261,6 +274,13 @@ func (in *inbox) try(msg string) (how string, ok bool, err error) {
 	v := inboxView{Found: s != nil, TmuxExists: hasTmuxSession(ts)}
 	if s != nil {
 		v.Dead, v.InTmux, v.Busy, v.Name = s.State == Dead, s.State == LiveTmux && s.Tmux != "", s.Busy, s.LiveName
+		v.Outside = s.State == LiveOutside && s.PID != 0
+		if v.Outside {
+			v.Dialog = s.Waiting
+			if !s.Busy && !s.Waiting && !s.StatusSince.IsZero() {
+				v.IdleFor = time.Since(s.StatusSince)
+			}
+		}
 		if v.InTmux && !v.Dead && !v.Busy {
 			screen, err := tmuxCmd("capture-pane", "-p", "-t", s.Tmux, "-S", "-30").Output()
 			v.Dialog = s.Waiting || err != nil || dialogShown(string(screen))
@@ -285,7 +305,7 @@ func (in *inbox) try(msg string) (how string, ok bool, err error) {
 	if in.Plain {
 		argv = []string{"claude", "--remote-control", s.Title} // as ResumeDetached
 	}
-	if st == stepStart || st == stepResume || st == stepResumeIn {
+	if st == stepStart || st == stepResume || st == stepResumeIn || st == stepMove {
 		if startsLeft == 0 {
 			return "queued: enough sessions started this round", false, nil
 		}
@@ -296,6 +316,15 @@ func (in *inbox) try(msg string) (how string, ok bool, err error) {
 		return how, false, nil
 	case stepStart:
 		return how, true, ensureSession(ts, in.Dir, append(argv, msg)...)
+	case stepMove:
+		// Its Remote Control id changes, as with sessel open; the name stays.
+		if err := Stop(s); err != nil {
+			return how, false, err
+		}
+		if !in.Plain {
+			KeepName(s, name)
+		}
+		return how, true, ensureSession(ts, s.Cwd, append(argv, "--resume", s.UUID, msg)...)
 	case stepResume, stepResumeIn:
 		if !in.Plain {
 			KeepName(s, name)

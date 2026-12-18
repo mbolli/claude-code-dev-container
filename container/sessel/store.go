@@ -109,9 +109,11 @@ type Session struct {
 	Tmux        string    `json:"tmux,omitempty"`
 	Spawner     string    `json:"spawner,omitempty"` // tmux pane of the remote-control spawner that runs it
 	Busy        bool      `json:"busy,omitempty"`
-	Waiting     bool      `json:"waiting,omitempty"`  // shows a dialog and waits for an answer
-	LiveName    string    `json:"liveName,omitempty"` // the running process's name, which the phone shows
-	Locked      bool      `json:"-"`                  // Codex thread-writer lock is held by a live process
+	Waiting     bool      `json:"waiting,omitempty"`     // shows a dialog and waits for an answer
+	StatusSince time.Time `json:"statusSince,omitempty"` // when busy, idle or waiting last changed
+	LiveName    string    `json:"liveName,omitempty"`    // the running process's name, which the phone shows
+	LastName    string    `json:"lastName,omitempty"`    // the newest registry record's name, also once it stopped
+	Locked      bool      `json:"-"`                     // Codex thread-writer lock is held by a live process
 	procStart   string    // re-checked before signalling PID
 }
 
@@ -164,6 +166,7 @@ type regRecord struct {
 	Entrypoint string `json:"entrypoint"`
 	Status     string `json:"status"`
 	Name       string `json:"name"`
+	StatusAt   int64  `json:"statusUpdatedAt"` // ms
 	UpdatedAt  int64  `json:"updatedAt"`
 	file       string
 }
@@ -276,6 +279,9 @@ func (st *Store) session(path string, fi os.FileInfo, m meta) *Session {
 
 	for _, r := range recs {
 		s.Bridges = appendUnique(s.Bridges, normBridge(r.Bridge))
+		if s.LastName == "" && r.Name != "" { // recs run newest first
+			s.LastName = r.Name
+		}
 	}
 	// Transcript entries have no timestamp; the last one written is the newest.
 	for i := len(m.Bridges) - 1; i >= 0; i-- {
@@ -286,6 +292,9 @@ func (st *Store) session(path string, fi os.FileInfo, m meta) *Session {
 		if alive(r.PID, r.ProcStart) {
 			s.PID, s.procStart, s.Busy, s.LiveName = r.PID, r.ProcStart, r.Status == "busy", r.Name
 			s.Waiting = r.Status == "waiting"
+			if r.StatusAt > 0 {
+				s.StatusSince = time.UnixMilli(r.StatusAt)
+			}
 			// A spawner's sessions run headless (sdk-cli) and inherit the
 			// spawner's TMUX_PANE, so that pane shows the spawner, not them.
 			switch {

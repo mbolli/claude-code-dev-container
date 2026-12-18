@@ -361,6 +361,18 @@ first message starts it in `dir`. The session stays the same, so it remembers
 earlier messages. `sessel inbox` lists them; their state is in
 `~/.config/sessel/inbox/<name>.json`.
 
+A session that runs without a pane (one a spawner started for the phone) is
+moved into tmux once it has been idle for 10 minutes, as `sessel open` does:
+sessel stops it and resumes the conversation in tmux with the message, under
+the same name and a new Remote Control id. Until then the message waits.
+
+An inbox adopts a session that already carries its name or one of its
+`aliases` (set by hand in the inbox's file, such as `ZWEIUNDEINS` for
+`2und1.ch`), in any folder and spelling, also a stopped one: the registry keeps
+a session's name after it stopped, where the transcript title is often its
+first prompt. A running one wins over a stopped one, the oldest over newer
+ones, and the session keeps its spelling.
+
 Sessel finds the session by its uuid, so a resume under another tmux name
 (`sessel upgrade`, rebind after a restart) does not lose it. It starts and
 resumes with `--name <inbox>`, which makes the name the user's: Claude
