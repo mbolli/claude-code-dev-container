@@ -112,11 +112,18 @@ func (in *inbox) tmuxSession() string {
 }
 
 // session is the inbox's session as the store sees it: by the remembered
-// uuid, else the Claude running in the tmux session sessel started it in,
-// else the newest session in its folder that already carries its name.
+// uuid, else a session that already carries its name (in any folder and
+// spelling, running before stopped, the oldest first, which is the user's own
+// rather than one sessel started), else the Claude in its tmux session.
 func (in *inbox) session(store *Store) *Session {
 	if in.UUID != "" {
 		if s := store.Get(in.UUID); s != nil {
+			return s
+		}
+	}
+	if !in.Plain {
+		if s := namedSession(store.Sessions, in.Name); s != nil {
+			in.UUID = s.UUID
 			return s
 		}
 	}
@@ -126,17 +133,27 @@ func (in *inbox) session(store *Store) *Session {
 			return s
 		}
 	}
-	if in.Plain {
-		return nil
-	}
-	for _, s := range store.Sessions { // newest first
-		if s.AgentName() == AgentClaude && filepath.Clean(s.Cwd) == filepath.Clean(in.Dir) &&
-			(s.LiveName == in.Name || strings.EqualFold(s.Title, in.Name)) {
-			in.UUID = s.UUID
-			return s
+	return nil
+}
+
+func namedSession(sessions []*Session, name string) *Session {
+	var best *Session
+	for _, s := range sessions {
+		if s.AgentName() != AgentClaude || !(strings.EqualFold(s.LiveName, name) || strings.EqualFold(s.Title, name)) {
+			continue
+		}
+		switch {
+		case best == nil:
+			best = s
+		case (s.State != Dead) != (best.State != Dead):
+			if s.State != Dead {
+				best = s
+			}
+		case s.Stats.FirstAt != "" && (best.Stats.FirstAt == "" || s.Stats.FirstAt < best.Stats.FirstAt):
+			best = s
 		}
 	}
-	return nil
+	return best
 }
 
 // deliver hands msg to the session, or queues it behind earlier messages

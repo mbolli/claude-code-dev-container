@@ -184,7 +184,13 @@ func cmdWatch(args []string) error {
 }
 
 func drainAll() {
+	store := mustLoad()
 	for _, in := range allInboxes() {
+		if in.UUID == "" && in.session(store) != nil { // learnt once the session shows up
+			if err := in.save(); err != nil {
+				logf("inbox %s: %v", in.Name, err)
+			}
+		}
 		ok, err := in.drain()
 		if err != nil {
 			logf("inbox %s: %v", in.Name, err)

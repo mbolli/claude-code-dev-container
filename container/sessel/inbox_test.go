@@ -39,3 +39,22 @@ func TestPlanPlainSession(t *testing.T) {
 		t.Errorf("a vanished session got step %d, want it kept for later", got)
 	}
 }
+
+func TestNamedSessionPrefersTheUsersOwn(t *testing.T) {
+	mine := &Session{UUID: "mine", Agent: AgentClaude, Title: "nfsen-ng", Cwd: "/develop", State: LiveTmux,
+		Stats: Stats{FirstAt: "2026-12-01T10:00:00Z"}}
+	started := &Session{UUID: "started", Agent: AgentClaude, LiveName: "nfsen-ng", Cwd: "/develop/nfsen-ng", State: LiveTmux,
+		Stats: Stats{FirstAt: "2026-12-18T03:04:00Z"}}
+	shouty := &Session{UUID: "shouty", Agent: AgentClaude, Title: "KAFI-ROULETTE", Cwd: "/develop/tower", State: LiveTmux}
+	old := &Session{UUID: "old", Agent: AgentClaude, Title: "lith", State: Dead, Stats: Stats{FirstAt: "2026-01-01T00:00:00Z"}}
+	live := &Session{UUID: "live", Agent: AgentClaude, Title: "LITH", State: LiveTmux, Stats: Stats{FirstAt: "2026-12-01T00:00:00Z"}}
+	all := []*Session{started, mine, shouty, old, live}
+	for name, want := range map[string]string{"nfsen-ng": "mine", "kafi-roulette": "shouty", "lith": "live"} {
+		if got := namedSession(all, name); got == nil || got.UUID != want {
+			t.Errorf("%s: got %v, want %s", name, got, want)
+		}
+	}
+	if namedSession(all, "kanban") != nil {
+		t.Error("kanban matched a session of another name")
+	}
+}
