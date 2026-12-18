@@ -382,7 +382,7 @@ func grafanaAlerts(baseURL, token string) ([]alert, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
-		return nil, fmt.Errorf("grafana: %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return nil, fmt.Errorf("grafana: %s: %s", resp.Status, oneLine(string(b), 120))
 	}
 	var alerts []alert
 	return alerts, json.NewDecoder(resp.Body).Decode(&alerts)
