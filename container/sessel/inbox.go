@@ -229,7 +229,7 @@ func plan(v inboxView, name string, plain bool) (step, string) {
 		return stepQueue, "queued: the session waits for an answer"
 	case v.Draft:
 		return stepQueue, "queued: someone is typing in the session"
-	case !plain && v.Name != name:
+	case !plain && !strings.EqualFold(v.Name, name): // keep the user's spelling (LIBRETTO)
 		return stepRename, "renamed back to " + name + " and typed in"
 	}
 	return stepType, "typed in"
