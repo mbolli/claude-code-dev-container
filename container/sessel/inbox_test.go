@@ -59,3 +59,12 @@ func TestNamedSessionPrefersTheUsersOwn(t *testing.T) {
 		t.Error("kanban matched a session of another name")
 	}
 }
+
+func TestNamedSessionAliases(t *testing.T) {
+	z := &Session{UUID: "z", Agent: AgentClaude, Title: "ZWEIUNDEINS", State: Dead}
+	b := &Session{UUID: "b", Agent: AgentClaude, Title: "ZWEIUNDEINS BOOKINGS", State: LiveTmux}
+	in := &inbox{Name: "2und1.ch", Aliases: []string{"ZWEIUNDEINS"}}
+	if got := namedSession([]*Session{b, z}, in.names()...); got == nil || got.UUID != "z" {
+		t.Fatalf("got %v, want the ZWEIUNDEINS session and not ZWEIUNDEINS BOOKINGS", got)
+	}
+}

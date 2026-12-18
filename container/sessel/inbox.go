@@ -25,6 +25,9 @@ type inbox struct {
 	UUID  string   `json:"uuid,omitempty"`
 	Dir   string   `json:"dir"`
 	Queue []string `json:"queue,omitempty"`
+	// Aliases: other names a session of this inbox may carry, such as
+	// ZWEIUNDEINS for the inbox 2und1.ch. Set by hand in the inbox's file.
+	Aliases []string `json:"aliases,omitempty"`
 	// Plain: an ordinary session (a reminder's target), not an inbox. It keeps
 	// its own name and tmux session, and is never started fresh.
 	Plain bool `json:"-"`
@@ -122,7 +125,7 @@ func (in *inbox) session(store *Store) *Session {
 		}
 	}
 	if !in.Plain {
-		if s := namedSession(store.Sessions, in.Name); s != nil {
+		if s := namedSession(store.Sessions, in.names()...); s != nil {
 			in.UUID = s.UUID
 			return s
 		}
@@ -136,10 +139,21 @@ func (in *inbox) session(store *Store) *Session {
 	return nil
 }
 
-func namedSession(sessions []*Session, name string) *Session {
+func (in *inbox) names() []string { return append([]string{in.Name}, in.Aliases...) }
+
+func hasName(s *Session, names ...string) bool {
+	for _, n := range names {
+		if strings.EqualFold(s.LiveName, n) || strings.EqualFold(s.Title, n) {
+			return true
+		}
+	}
+	return false
+}
+
+func namedSession(sessions []*Session, names ...string) *Session {
 	var best *Session
 	for _, s := range sessions {
-		if s.AgentName() != AgentClaude || !(strings.EqualFold(s.LiveName, name) || strings.EqualFold(s.Title, name)) {
+		if s.AgentName() != AgentClaude || !hasName(s, names...) {
 			continue
 		}
 		switch {
@@ -254,9 +268,20 @@ func (in *inbox) try(msg string) (how string, ok bool, err error) {
 		}
 	}
 	st, how := plan(v, in.Name, in.Plain)
+	if st == stepRename && s != nil && hasName(&Session{LiveName: s.LiveName}, in.Aliases...) {
+		st, how = stepType, "typed in" // it carries one of the inbox's other names
+	}
 	// --name makes the name the user's, which sessel upgrade and rebind keep;
-	// --remote-control NAME alone gives way to an automatic title.
-	argv := []string{"claude", "--name", in.Name, "--remote-control", in.Name}
+	// --remote-control NAME alone gives way to an automatic title. A session
+	// adopted under one of the inbox's names keeps its own spelling.
+	name := in.Name
+	if s != nil && hasName(s, in.names()...) {
+		name = s.Title
+		if s.LiveName != "" && hasName(&Session{LiveName: s.LiveName}, in.names()...) {
+			name = s.LiveName
+		}
+	}
+	argv := []string{"claude", "--name", name, "--remote-control", name}
 	if in.Plain {
 		argv = []string{"claude", "--remote-control", s.Title} // as ResumeDetached
 	}
@@ -273,7 +298,7 @@ func (in *inbox) try(msg string) (how string, ok bool, err error) {
 		return how, true, ensureSession(ts, in.Dir, append(argv, msg)...)
 	case stepResume, stepResumeIn:
 		if !in.Plain {
-			KeepName(s, in.Name)
+			KeepName(s, name)
 		}
 		argv = append(argv, "--resume", s.UUID, msg)
 		if st == stepResume {
