@@ -82,3 +82,21 @@ func TestNamedSessionFindsAStoppedOneByItsRegistryName(t *testing.T) {
 		t.Fatal("a stopped session known only by its registry name was not found")
 	}
 }
+
+func TestResolveShort(t *testing.T) {
+	lib := &Session{UUID: "68dbdb3f-ca63-59ad-9db3-f20a7f462604", Agent: AgentClaude, Title: "what php commits?", UserName: "LIBRETTO", LastName: "LIBRETTO", State: Dead}
+	a := &Session{UUID: "68dbaaaa-0000-0000-0000-000000000000", Agent: AgentClaude, Title: "other"}
+	st := &Store{Sessions: []*Session{lib, a}}
+	if s, err := st.resolveShort("68dbdb3f"); err != nil || s != lib {
+		t.Errorf("uuid prefix: %v %v", s, err)
+	}
+	if _, err := st.resolveShort("68db"); err == nil {
+		t.Error("an ambiguous prefix picked one")
+	}
+	if s, err := st.resolveShort("libretto"); err != nil || s != lib {
+		t.Errorf("name in other capitals: %v %v", s, err)
+	}
+	if lib.Name() != "LIBRETTO" || a.Name() != "other" {
+		t.Errorf("Name: %q %q", lib.Name(), a.Name())
+	}
+}

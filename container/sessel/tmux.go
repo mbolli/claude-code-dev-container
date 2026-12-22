@@ -125,6 +125,10 @@ func ResumeDetached(s *Session) (string, error) {
 		return name, ensureSession(name, s.Cwd, "agy", "--remote-control", "--conversation", s.UUID)
 	default:
 		name := tmuxName(s.Cwd) + "-" + s.UUID[:8]
+		if s.UserName != "" {
+			// --name keeps it the user's; --remote-control alone gives way to a title.
+			return name, ensureSession(name, s.Cwd, "claude", "--name", s.UserName, "--remote-control", s.UserName, "--resume", s.UUID)
+		}
 		return name, ensureSession(name, s.Cwd, "claude", "--remote-control", s.Title, "--resume", s.UUID)
 	}
 }

@@ -191,7 +191,7 @@ func (m *model) refilter() {
 		if s.Scratch() && !m.showScratch {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(s.AgentName()+" "+s.Profile+" "+s.Title+" "+s.Repo()+" "+s.Branch+" "+s.UUID+" "+strings.Join(s.Bridges, " ")), q) {
+		if q != "" && !strings.Contains(strings.ToLower(s.AgentName()+" "+s.Profile+" "+s.Title+" "+s.UserName+" "+s.LiveName+" "+s.Repo()+" "+s.Branch+" "+s.UUID+" "+strings.Join(s.Bridges, " ")), q) {
 			continue
 		}
 		m.rows = append(m.rows, s)
@@ -1027,7 +1027,7 @@ func (m *model) viewList(boxH int) string {
 		}
 		agSeg := bg(agStyle).Render(fmt.Sprintf("%-3s ", ag))
 		repoSeg := bg(sRepo).Render(fmt.Sprintf("%-*s ", repoW, oneLine(s.Repo(), repoW)))
-		titleSeg := titleSt.Render(oneLine(s.Title, titleW))
+		titleSeg := titleSt.Render(oneLine(s.Name(), titleW))
 
 		line := ansi.Truncate(cur+mark+state+ageSeg+agSeg+repoSeg+titleSeg, width, "…")
 		if pad := width - ansi.StringWidth(line); pad > 0 {

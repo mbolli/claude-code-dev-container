@@ -21,7 +21,7 @@ const usage = `sessel: Claude Code, Codex and Antigravity sessions on this conta
   sessel json                             every session, for tools
   sessel peek <id>                        what the session was about and where it stopped
   sessel rename <id> <title>              set a title, as /rename does
-  sessel keep-name <id> <name>            store a stopped session's name so a resume keeps it
+  sessel keep-name <id> <name>            store a stopped session's name (a resume keeps the one you gave it)
   sessel rm [-n] [-f] <id>...             delete for real (-n: only list, -f: no prompt)
   sessel new [-agent claude|codex|agy] [<agent>:]<name>
                                           create /develop/<name>, git init, and serve or start
@@ -37,7 +37,8 @@ const usage = `sessel: Claude Code, Codex and Antigravity sessions on this conta
   sessel watch [-once [-n]]               deliver queued messages, feed ~/.config/sessel/watch.json's sources in
   sessel accounts                         clauth accounts, fallback chains and usage windows
 
-<id> is a session uuid, a session_01… or cse_01… id, or a claude.ai/code URL.
+<id> is a session uuid or its first 4+ characters, a session_01… or cse_01… id, a
+claude.ai/code URL, or the name the phone shows (any capitals; a running one wins).
 `
 
 func main() {

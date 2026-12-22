@@ -113,6 +113,7 @@ type Session struct {
 	StatusSince time.Time `json:"statusSince,omitempty"` // when busy, idle or waiting last changed
 	LiveName    string    `json:"liveName,omitempty"`    // the running process's name, which the phone shows
 	LastName    string    `json:"lastName,omitempty"`    // the newest registry record's name, also once it stopped
+	UserName    string    `json:"userName,omitempty"`    // the newest name the user gave it (claude --name, /rename)
 	Locked      bool      `json:"-"`                     // Codex thread-writer lock is held by a live process
 	procStart   string    // re-checked before signalling PID
 }
@@ -166,6 +167,7 @@ type regRecord struct {
 	Entrypoint string `json:"entrypoint"`
 	Status     string `json:"status"`
 	Name       string `json:"name"`
+	NameSource string `json:"nameSource"`      // user, derived or auto
 	StatusAt   int64  `json:"statusUpdatedAt"` // ms
 	UpdatedAt  int64  `json:"updatedAt"`
 	file       string
@@ -281,6 +283,9 @@ func (st *Store) session(path string, fi os.FileInfo, m meta) *Session {
 		s.Bridges = appendUnique(s.Bridges, normBridge(r.Bridge))
 		if s.LastName == "" && r.Name != "" { // recs run newest first
 			s.LastName = r.Name
+		}
+		if s.UserName == "" && r.Name != "" && r.NameSource == "user" {
+			s.UserName = r.Name
 		}
 	}
 	// Transcript entries have no timestamp; the last one written is the newest.
@@ -803,7 +808,44 @@ func (st *Store) Resolve(id string) (*Session, error) {
 		}
 		return nil, fmt.Errorf("no local session was ever bridged as %s", id)
 	}
-	return nil, fmt.Errorf("not a session id: %s", id)
+	return st.resolveShort(id)
+}
+
+// resolveShort takes a uuid prefix of at least 4 characters or a session's
+// name, as the phone shows it, in any capitals; a running one wins.
+func (st *Store) resolveShort(id string) (*Session, error) {
+	var hits []*Session
+	if len(id) >= 4 && uuidPrefixRe.MatchString(id) {
+		for _, s := range st.Sessions {
+			if strings.HasPrefix(s.UUID, strings.ToLower(id)) {
+				hits = append(hits, s)
+			}
+		}
+	}
+	if len(hits) == 0 {
+		if s := namedSession(st.Sessions, id); s != nil {
+			return s, nil
+		}
+		return nil, fmt.Errorf("no session with the id or name %q", id)
+	}
+	if len(hits) > 1 {
+		var ids []string
+		for _, s := range hits {
+			ids = append(ids, s.UUID[:12]+" "+oneLine(s.Name(), 30))
+		}
+		return nil, fmt.Errorf("%q fits %d sessions: %s", id, len(hits), strings.Join(ids, ", "))
+	}
+	return hits[0], nil
+}
+
+var uuidPrefixRe = regexp.MustCompile(`^[0-9a-fA-F-]+$`)
+
+// Name is what the user calls a session: the name they gave it, else its title.
+func (s *Session) Name() string {
+	if s.UserName != "" {
+		return s.UserName
+	}
+	return s.Title
 }
 
 func (st *Store) Get(uuid string) *Session { return st.byUUID[uuid] }

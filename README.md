@@ -339,6 +339,12 @@ resumed from their transcript in a tmux session of their old name.
 In a folder that has a spawner, the spawner reclaims its pointer's session and
 the others are resumed from their transcripts with `sessel open -d`.
 
+`sessel open -d <id>` revives a stopped session in tmux without attaching. It
+takes the uuid or its first characters, or the session's name in any capitals
+(`sessel open -d libretto`), and resumes it under the name you gave it
+(`claude --name`, `/rename`), which the registry keeps after the session
+stopped; the list and its `/` filter show and search that name too.
+
 Tunables, as environment variables read by the entrypoint:
 
 | Variable | Default | Meaning |
