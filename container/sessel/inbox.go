@@ -312,6 +312,16 @@ func (in *inbox) try(msg string) (how string, ok bool, err error) {
 			return "queued: enough sessions started this round", false, nil
 		}
 		startsLeft--
+		// An untrusted folder stops a fresh claude at the trust dialog, unattended.
+		dir := in.Dir
+		if s != nil {
+			dir = s.Cwd
+		}
+		if filepath.Dir(filepath.Clean(dir)) == developRoot {
+			if err := trust(dir); err != nil {
+				return how, false, err
+			}
+		}
 	}
 	switch st {
 	case stepQueue:
