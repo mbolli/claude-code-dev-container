@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -12,6 +13,7 @@ const (
 	offline = `{"type":"system","subtype":"informational","content":"Remote Control disconnected — could not reach the Remote Control server for about 30 minutes"}` + "\n"
 	active  = `{"type":"system","subtype":"bridge_status","content":"/remote-control is active"}` + "\n"
 	limit   = `{"type":"assistant","timestamp":"2026-12-27T14:38:51.408Z","isApiErrorMessage":true,"apiError":"usage_limit_reached","quotaLimits":{"resetsAt":1798491600},"message":{"content":[]}}` + "\n"
+	stopped = `{"type":"system","subtype":"informational","content":"Automatic continue stopped · your login changed or ended · send a prompt to continue"}` + "\n"
 	reply   = `{"type":"assistant","timestamp":"2026-12-27T14:40:00Z","message":{"content":[{"type":"text","text":"Remote Control disconnected"}]}}` + "\n"
 	sub     = `{"type":"assistant","isSidechain":true,"timestamp":"2026-12-27T14:40:00Z","message":{"content":[]}}` + "\n"
 	notice  = `{"type":"user","message":{"content":"<task-notification>"}}` + "\n"
@@ -31,6 +33,9 @@ func TestParseTail(t *testing.T) {
 		{"stopped by the limit, a task ended since", limit + notice, false, true},
 		{"stopped by the limit and cut off", limit + lost, true, true},
 		{"went on after the limit", limit + reply, false, false},
+		{"wrapped up at the limit, then the login changed", reply + stopped, false, true},
+		{"continued after the login changed", stopped + reply, false, false},
+		{"the new account ran out too", stopped + strings.Replace(limit, "T14:", "T16:", 1), false, false},
 		{"only a subagent went on", limit + sub, false, true},
 	}
 	for _, c := range cases {
@@ -82,11 +87,12 @@ func TestNeeds(t *testing.T) {
 	got := st.needs([]*Session{
 		mk("both", limit+lost, LiveTmux, AgentClaude),
 		mk("limit", limit, LiveTmux, AgentClaude),
+		mk("paused", reply+stopped, LiveTmux, AgentClaude),
 		mk("fine", reply, LiveTmux, AgentClaude),
 		mk("stopped", limit+lost, Dead, AgentClaude),
 		mk("codex", lost, LiveTmux, AgentCodex),
 	})
-	if len(got) != 2 || got[0].key() != "both reconnect" || got[1].key() != "limit resume" {
+	if len(got) != 3 || got[0].key() != "both reconnect" || got[1].key() != "limit resume" || got[1].paused || got[2].key() != "paused resume" || !got[2].paused {
 		t.Fatalf("got %v", got)
 	}
 }

@@ -422,13 +422,15 @@ message. The entrypoint starts the watch; its log is `/tmp/watch.log`.
 
 Switching the Claude account (`clauth switch`, clauth's own fallback, `/login`)
 cuts Remote Control in every running session, and the spawners stay registered
-with the old account. `sessel watch` compares the account id in
-`~/.claude.json` with the last one it saw, and after a switch it
+with the old account. `sessel watch` compares clauth's active profile (without
+clauth, the account id in `~/.claude.json`) with the last one it saw, and after
+a switch it
 
 - types `/remote-control` into each session in tmux whose transcript says Remote
   Control was disconnected by the switch,
 - tells sessions whose last turn ended on the old account's usage limit to
-  continue,
+  continue. Claude Code continues by itself when a limit resets, but a login
+  change cancels that,
 - restarts the spawners that were running at the switch, two per round, under
   the same conditions as `sessel upgrade`.
 

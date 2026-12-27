@@ -29,7 +29,7 @@ const resumeAfterLimit = "The Claude account on this machine was switched, so th
 	"Continue where you stopped. If a Claude Security scan was running, resume it with `/claude-security continue the scan`."
 
 type accountState struct {
-	Account   string    `json:"account"`             // account and organization uuid
+	Account   string    `json:"account"`             // see currentAccount
 	Candidate string    `json:"candidate,omitempty"` // seen once, a switch when seen again
 	Changed   time.Time `json:"changed,omitzero"`
 	// Spawners running at the switch, by pid with their start time.
@@ -63,8 +63,12 @@ func (st *accountState) save() error {
 	return os.Rename(accountStatePath()+".tmp", accountStatePath())
 }
 
-// currentAccount is the signed-in account, or "" when ~/.claude.json has none.
+// currentAccount is clauth's active profile, else the account and organization
+// uuid in ~/.claude.json, which a clauth switch can leave without an account.
 func currentAccount() string {
+	if cs := loadClauthStatus(); cs != nil && cs.ActiveProfile != "" {
+		return "clauth:" + cs.ActiveProfile
+	}
 	home, _ := os.UserHomeDir()
 	b, err := os.ReadFile(filepath.Join(home, ".claude.json"))
 	if err != nil {
@@ -119,10 +123,13 @@ type tail struct {
 	RCLost   bool      // Remote Control went because the account changed
 	LimitAt  time.Time // the last turn ended on a usage limit
 	ResetsAt time.Time // when that limit resets
+	// Claude Code continues by itself once a limit resets, or resumes a
+	// workflow, but gave that up because the login changed.
+	Cancelled bool
 }
 
 func (t tail) stoppedBy(switched time.Time) bool {
-	return !t.LimitAt.IsZero() && t.LimitAt.Before(switched) && (t.ResetsAt.IsZero() || t.ResetsAt.After(switched))
+	return t.Cancelled || !t.LimitAt.IsZero() && t.LimitAt.Before(switched) && (t.ResetsAt.IsZero() || t.ResetsAt.After(switched))
 }
 
 func readTail(path string) (tail, error) {
@@ -172,13 +179,16 @@ func parseTail(b []byte) tail {
 			t.RCLost = false
 		case r.Type == "system" && strings.HasPrefix(text, "Remote Control disconnected"):
 			t.RCLost = strings.Contains(text, "account or organization changed")
+		case r.Type == "system" && strings.Contains(text, "your login changed") &&
+			(strings.HasPrefix(text, "Automatic continue stopped") || strings.HasPrefix(text, "Workflow paused")):
+			t.Cancelled = true
 		case r.Type == "assistant" && r.IsError && r.APIError == "usage_limit_reached":
-			t.LimitAt, t.ResetsAt = r.Timestamp, time.Time{}
+			t.LimitAt, t.ResetsAt, t.Cancelled = r.Timestamp, time.Time{}, false
 			if r.Quota.ResetsAt > 0 {
 				t.ResetsAt = time.Unix(r.Quota.ResetsAt, 0)
 			}
 		case r.Type == "assistant" && !r.IsError:
-			t.LimitAt, t.ResetsAt = time.Time{}, time.Time{}
+			t.LimitAt, t.ResetsAt, t.Cancelled = time.Time{}, time.Time{}, false
 		}
 	}
 	return t
@@ -188,6 +198,8 @@ func parseTail(b []byte) tail {
 type need struct {
 	s    *Session
 	what string // reconnect or resume
+	// paused: busy only with a workflow that waits for a prompt
+	paused bool
 }
 
 func (n need) key() string { return n.s.UUID + " " + n.what }
@@ -211,9 +223,9 @@ func (st *accountState) needs(sessions []*Session) []need {
 		switch {
 		case err != nil:
 		case t.RCLost:
-			out = append(out, need{s, "reconnect"})
+			out = append(out, need{s, "reconnect", t.Cancelled})
 		case t.stoppedBy(st.Changed):
-			out = append(out, need{s, "resume"})
+			out = append(out, need{s, "resume", t.Cancelled})
 		}
 	}
 	return out
@@ -253,7 +265,9 @@ func (st *accountState) work(now time.Time, reportTo string) {
 		if now.Sub(st.Tried[n.key()]) < accountRetry {
 			continue
 		}
-		how, ok, err := sessionTarget(n.s).try(n.text())
+		in := sessionTarget(n.s)
+		in.Paused = n.paused
+		how, ok, err := in.try(n.text())
 		if err != nil {
 			logf("account: %s %s: %v", n.what, n.s.Name(), err)
 		}
@@ -331,7 +345,7 @@ func cmdReconnect(args []string) error {
 	fl.Parse(args)
 	account := currentAccount()
 	if account == "" {
-		return fmt.Errorf("no signed-in account in ~/.claude.json")
+		return fmt.Errorf("no active clauth profile and no signed-in account in ~/.claude.json")
 	}
 	unlock, err := lockState()
 	if err != nil {

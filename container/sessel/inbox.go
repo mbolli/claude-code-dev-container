@@ -33,6 +33,9 @@ type inbox struct {
 	// Plain: an ordinary session (a reminder's target), not an inbox. It keeps
 	// its own name and tmux session, and is never started fresh.
 	Plain bool `json:"-"`
+	// Paused: the session only counts as busy, for a workflow that waits for a
+	// prompt since the login changed.
+	Paused bool `json:"-"`
 }
 
 // sessionTarget wraps an existing session so a message reaches it the way
@@ -275,7 +278,7 @@ func (in *inbox) try(msg string) (how string, ok bool, err error) {
 	s := in.session(mustLoad())
 	v := inboxView{Found: s != nil, TmuxExists: hasTmuxSession(ts)}
 	if s != nil {
-		v.Dead, v.InTmux, v.Busy, v.Name = s.State == Dead, s.State == LiveTmux && s.Tmux != "", s.Busy, s.LiveName
+		v.Dead, v.InTmux, v.Busy, v.Name = s.State == Dead, s.State == LiveTmux && s.Tmux != "", s.Busy && !in.Paused, s.LiveName
 		v.Outside = s.State == LiveOutside && s.PID != 0
 		if v.Outside {
 			v.Dialog = s.Waiting
