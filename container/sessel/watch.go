@@ -1,7 +1,8 @@
 package main
 
 // sessel watch: every 30 seconds it delivers what waits in the inbox queues
-// and the due reminders, and runs each source in ~/.config/sessel/watch.json that is due. A source
+// and the due reminders, follows a switch of the Claude account (account.go),
+// and runs each source in ~/.config/sessel/watch.json that is due. A source
 // turns what it finds into a message for its inbox: "grafana" the newly
 // firing alert rules, "command" whatever a command prints.
 
@@ -88,6 +89,15 @@ func loadSources(path string) ([]source, error) {
 	return cfg.Sources, nil
 }
 
+// reportInbox is the inbox that hears about an account switch, "" for none.
+func reportInbox(path string) string {
+	var cfg struct{ Report string }
+	if b, err := os.ReadFile(path); err == nil {
+		json.Unmarshal(b, &cfg)
+	}
+	return cfg.Report
+}
+
 // due says whether a source should run now: daily at src.At, else every src.Every.
 func due(src source, last, now time.Time) bool {
 	if src.At == "" {
@@ -154,6 +164,9 @@ func cmdWatch(args []string) error {
 			} else {
 				drainAll()
 				deliverReminders(time.Now())
+				if err := accountRound(time.Now(), reportInbox(*cfgPath)); err != nil {
+					logf("account: %v", err)
+				}
 				unlock()
 			}
 		}

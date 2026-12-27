@@ -418,6 +418,26 @@ command prints, nothing when it prints nothing. `note` is appended to every
 message. The entrypoint starts the watch; its log is `/tmp/watch.log`.
 `sessel watch -once -n` prints what the sources would send.
 
+### Account switches
+
+Switching the Claude account (`clauth switch`, clauth's own fallback, `/login`)
+cuts Remote Control in every running session, and the spawners stay registered
+with the old account. `sessel watch` compares the account id in
+`~/.claude.json` with the last one it saw, and after a switch it
+
+- types `/remote-control` into each session in tmux whose transcript says Remote
+  Control was disconnected by the switch,
+- tells sessions whose last turn ended on the old account's usage limit to
+  continue,
+- restarts the spawners that were running at the switch, two per round, under
+  the same conditions as `sessel upgrade`.
+
+A session that is working, shows a dialog or holds a draft gets its turn later,
+for up to 24 hours. Each step is a line in `/tmp/watch.log`. With
+`"report": "ops"` in `watch.json`, that inbox gets a summary after 3 to 10
+minutes and sends it to the phone. `sessel reconnect` starts the same by hand,
+`-n` only lists what it would do. The state is in `~/.config/sessel/account.json`.
+
 ### Reminders
 
 `sessel remind <when> <text>` sets a reminder that comes back to the session

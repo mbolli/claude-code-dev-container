@@ -379,8 +379,6 @@ func fileSize(p string) int64 {
 	return fi.Size()
 }
 
-// dialogShown backs up the registry's "waiting", which a dialog Claude opens
-// on its own (such as "Teach auto mode about your environment?") may not set.
 // Claude Code shows its suggested next prompt dimmed (SGR 2) until it is reset.
 var dimmed = regexp.MustCompile(`\x1b\[2m[^\x1b]*`)
 
@@ -398,6 +396,8 @@ func draftShown(screen string) bool {
 	return false
 }
 
+// dialogShown backs up the registry's "waiting", which a dialog Claude opens
+// on its own (such as "Teach auto mode about your environment?") may not set.
 func dialogShown(screen string) bool {
 	// Only dialog footers: a reply that asks "Do you want me to …" is no dialog.
 	screen = strings.ToLower(screen)

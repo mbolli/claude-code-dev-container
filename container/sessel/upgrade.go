@@ -162,25 +162,43 @@ func cmdUpgrade(args []string) error {
 	if latest == "" {
 		return fmt.Errorf("cannot resolve ~/.local/bin/claude")
 	}
+	restarted := restartPanes(func(pid int) bool { return claudeVersion(pid) != latest }, latest, -1, *dry, true)
+	if restarted == 0 && !*dry {
+		fmt.Printf("nothing restarted, latest is %s\n", latest)
+	}
+	return nil
+}
+
+func isSpawner(args []string) bool { return has(args, "remote-control") && has(args, "--spawn") }
+
+// restartPanes restarts the claude of every pane that stale picks once it has
+// been idle for a while, at most limit of them (negative: all), and returns
+// how many. to names what they move to; waits also prints the busy ones.
+func restartPanes(stale func(pid int) bool, to string, limit int, dry, waits bool) int {
 	reg := liveRegistry()
 	restarted := 0
 
 	for _, p := range panes() {
+		if restarted == limit {
+			break
+		}
 		pid := claudeIn(p.PID)
-		ver := claudeVersion(pid)
-		if pid == 0 || ver == latest {
+		if pid == 0 || !stale(pid) {
 			continue
 		}
+		ver := claudeVersion(pid)
 		args := cmdline(pid)
 		label := fmt.Sprintf("%s:%s (%s, %s)", p.Session, p.Window, ver, strings.Join(args[1:min(len(args), 3)], " "))
 		var argv []string      // empty: respawn with the pane's own start command
 		var orphans []regEntry // spawner sessions the restarted spawner will not take back
 		var named *regEntry    // a session whose given name must survive the resume
 		switch {
-		case has(args, "remote-control") && has(args, "--spawn"):
+		case isSpawner(args):
 			for _, c := range childrenOf(pid) {
 				if r, ok := reg[c]; !quiet(r, ok) {
-					fmt.Printf("wait   %s: session %s is %s\n", label, r.Name, orUnknown(r.Status))
+					if waits {
+						fmt.Printf("wait   %s: session %s is %s\n", label, r.Name, orUnknown(r.Status))
+					}
 					goto next
 				}
 			}
@@ -196,7 +214,9 @@ func cmdUpgrade(args []string) error {
 		case has(args, "--remote-control"):
 			r, ok := reg[pid]
 			if !quiet(r, ok) || attached(p.Session) {
-				fmt.Printf("wait   %s: %s, attached=%v\n", label, orUnknown(r.Status), attached(p.Session))
+				if waits {
+					fmt.Printf("wait   %s: %s, attached=%v\n", label, orUnknown(r.Status), attached(p.Session))
+				}
 				continue
 			}
 			// resume this conversation, never start a fresh one in its place
@@ -207,8 +227,8 @@ func cmdUpgrade(args []string) error {
 		default:
 			continue // workers follow their spawner; single-session hosts end on their own
 		}
-		fmt.Printf("restart %s -> %s\n", label, latest)
-		if !*dry {
+		fmt.Printf("restart %s -> %s\n", label, to)
+		if !dry {
 			// one remote-control per folder: the old one must be gone before the new one starts.
 			// Keep the pane while it is empty, or a pane running claude directly closes with it.
 			tmuxCmd("set-option", "-p", "-t", p.ID, "remain-on-exit", "on").Run()
@@ -238,10 +258,7 @@ func cmdUpgrade(args []string) error {
 		}
 	next:
 	}
-	if restarted == 0 && !*dry {
-		fmt.Printf("nothing restarted, latest is %s\n", latest)
-	}
-	return nil
+	return restarted
 }
 
 func keepName(r regEntry) {

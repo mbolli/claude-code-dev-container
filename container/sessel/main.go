@@ -35,6 +35,8 @@ const usage = `sessel: Claude Code, Codex and Antigravity sessions on this conta
   sessel remind -rm <id>                  remove a reminder
   sessel reminders                        the pending reminders
   sessel watch [-once [-n]]               deliver queued messages, feed ~/.config/sessel/watch.json's sources in
+  sessel reconnect [-n]                   after an account switch: reconnect Remote Control, resume what the
+                                          limit stopped, restart spawners (watch does it by itself)
   sessel accounts                         clauth accounts, fallback chains and usage windows
 
 <id> is a session uuid or its first 4+ characters, a session_01… or cse_01… id, a
@@ -80,6 +82,8 @@ func main() {
 		err = cmdRemind(args)
 	case "reminders":
 		err = cmdReminders(args)
+	case "reconnect":
+		err = cmdReconnect(args)
 	case "accounts":
 		fmt.Print(renderAccountsBody(loadClauthStatus(), 100, plainStyle{}))
 	case "-h", "--help", "help":
