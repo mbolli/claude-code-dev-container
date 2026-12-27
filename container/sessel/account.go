@@ -8,10 +8,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -86,6 +88,38 @@ func currentAccount() string {
 	return v.OAuth.Account + "/" + v.OAuth.Org
 }
 
+// accountReady: ~/.claude.json describes the account whose token is in use. A
+// clauth switch can drop the description or leave the old one, and Remote
+// Control does not start without it.
+func accountReady() bool {
+	home, _ := os.UserHomeDir()
+	type ids struct {
+		Account string `json:"accountUuid"`
+		Org     string `json:"organizationUuid"`
+	}
+	var conf struct {
+		OAuth ids `json:"oauthAccount"`
+	}
+	var cred struct {
+		OAuth ids `json:"claudeAiOauth"`
+	}
+	a, err1 := os.ReadFile(filepath.Join(home, ".claude.json"))
+	b, err2 := os.ReadFile(filepath.Join(claudeHome(), ".credentials.json"))
+	if err1 != nil || err2 != nil || json.Unmarshal(a, &conf) != nil || json.Unmarshal(b, &cred) != nil {
+		return false
+	}
+	return conf.OAuth.Account != "" && (cred.OAuth.Account == "" || conf.OAuth == cred.OAuth)
+}
+
+// refreshAccount makes claude fetch the description, which any call does.
+func refreshAccount() {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	c := exec.CommandContext(ctx, "claude", "-p", "--model", "haiku", "--strict-mcp-config", "--no-session-persistence", "Reply with ok")
+	c.Dir = os.TempDir()
+	c.Run() // accountReady tells whether it helped
+}
+
 // observe records the account and reports a switch. A running claude may write
 // its old copy of ~/.claude.json back for a moment, so a new account counts
 // only when two rounds in a row see it.
@@ -131,6 +165,9 @@ type tail struct {
 func (t tail) stoppedBy(switched time.Time) bool {
 	return t.Cancelled || !t.LimitAt.IsZero() && t.LimitAt.Before(switched) && (t.ResetsAt.IsZero() || t.ResetsAt.After(switched))
 }
+
+// over: the limit or the login change ended the last turn.
+func (t tail) over() bool { return t.Cancelled || !t.LimitAt.IsZero() }
 
 func readTail(path string) (tail, error) {
 	const size = 2 << 20
@@ -198,7 +235,7 @@ func parseTail(b []byte) tail {
 type need struct {
 	s    *Session
 	what string // reconnect or resume
-	// paused: busy only with a workflow that waits for a prompt
+	// paused: the last turn is over, whatever still runs in the background
 	paused bool
 }
 
@@ -223,9 +260,9 @@ func (st *accountState) needs(sessions []*Session) []need {
 		switch {
 		case err != nil:
 		case t.RCLost:
-			out = append(out, need{s, "reconnect", t.Cancelled})
+			out = append(out, need{s, "reconnect", t.over()})
 		case t.stoppedBy(st.Changed):
-			out = append(out, need{s, "resume", t.Cancelled})
+			out = append(out, need{s, "resume", t.over()})
 		}
 	}
 	return out
@@ -261,8 +298,16 @@ func (st *accountState) work(now time.Time, reportTo string) {
 	}
 	todo := st.needs(mustLoad().Sessions)
 	left := len(todo)
+	ready := accountReady()
+	if !ready && left+len(st.Spawners) > 0 && now.Sub(st.Tried["refresh"]) >= accountRetry {
+		st.Tried["refresh"] = now
+		refreshAccount()
+		if ready = accountReady(); !ready {
+			logf("account: ~/.claude.json does not describe the new account; Remote Control waits")
+		}
+	}
 	for _, n := range todo {
-		if now.Sub(st.Tried[n.key()]) < accountRetry {
+		if now.Sub(st.Tried[n.key()]) < accountRetry || (n.what == "reconnect" && !ready) {
 			continue
 		}
 		in := sessionTarget(n.s)
@@ -285,7 +330,9 @@ func (st *accountState) work(now time.Time, reportTo string) {
 			st.Resumed++
 		}
 	}
-	st.Restarted += restartPanes(st.spawnerLeft, "the new account", accountSpawns, false, false)
+	if ready {
+		st.Restarted += restartPanes(st.spawnerLeft, "the new account", accountSpawns, false, false)
+	}
 	for pid := range st.Spawners {
 		if !st.spawnerLeft(pid) {
 			delete(st.Spawners, pid)

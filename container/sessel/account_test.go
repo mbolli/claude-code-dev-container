@@ -92,7 +92,29 @@ func TestNeeds(t *testing.T) {
 		mk("stopped", limit+lost, Dead, AgentClaude),
 		mk("codex", lost, LiveTmux, AgentCodex),
 	})
-	if len(got) != 3 || got[0].key() != "both reconnect" || got[1].key() != "limit resume" || got[1].paused || got[2].key() != "paused resume" || !got[2].paused {
+	if len(got) != 3 || got[0].key() != "both reconnect" || got[1].key() != "limit resume" || !got[1].paused || got[2].key() != "paused resume" || !got[2].paused {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestAccountReady(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_HOME", home)
+	write := func(name, s string) {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".credentials.json", `{"claudeAiOauth":{"accountUuid":"a","organizationUuid":"o"}}`)
+	for conf, want := range map[string]bool{
+		`{}`: false,
+		`{"oauthAccount":{"accountUuid":"a","organizationUuid":"o"}}`:   true,
+		`{"oauthAccount":{"accountUuid":"a","organizationUuid":"old"}}`: false,
+	} {
+		write(".claude.json", conf)
+		if accountReady() != want {
+			t.Errorf("%s: want %v", conf, want)
+		}
 	}
 }

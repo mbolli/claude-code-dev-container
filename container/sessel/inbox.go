@@ -33,8 +33,8 @@ type inbox struct {
 	// Plain: an ordinary session (a reminder's target), not an inbox. It keeps
 	// its own name and tmux session, and is never started fresh.
 	Plain bool `json:"-"`
-	// Paused: the session only counts as busy, for a workflow that waits for a
-	// prompt since the login changed.
+	// Paused: the last turn is over, and the session counts as busy only for a
+	// workflow or agent it left in the background.
 	Paused bool `json:"-"`
 }
 
@@ -290,6 +290,7 @@ func (in *inbox) try(msg string) (how string, ok bool, err error) {
 			screen, err := tmuxCmd("capture-pane", "-p", "-e", "-t", s.Tmux, "-S", "-30").Output()
 			v.Dialog = s.Waiting || err != nil || dialogShown(ansi.Strip(string(screen)))
 			v.Draft = err == nil && draftShown(string(screen))
+			v.Busy = in.Paused && strings.Contains(ansi.Strip(string(screen)), "esc to interrupt")
 		}
 	}
 	st, how := plan(v, in.Name, in.Plain)

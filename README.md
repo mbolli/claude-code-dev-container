@@ -434,6 +434,10 @@ a switch it
 - restarts the spawners that were running at the switch, two per round, under
   the same conditions as `sessel upgrade`.
 
+Remote Control needs the account's description in `~/.claude.json`, which a
+clauth switch can drop. The watch then has `claude -p` fetch it, and reconnects
+and restarts nothing until it matches the token in use.
+
 A session that is working, shows a dialog or holds a draft gets its turn later,
 for up to 24 hours. Each step is a line in `/tmp/watch.log`. With
 `"report": "ops"` in `watch.json`, that inbox gets a summary after 3 to 10
