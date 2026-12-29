@@ -88,7 +88,7 @@ func TestNeeds(t *testing.T) {
 		return s
 	}
 	st := &accountState{Changed: time.Date(2026, 12, 27, 15, 27, 0, 0, time.UTC)}
-	got := st.needs([]*Session{
+	all := []*Session{
 		mk("both", limit+lost, LiveTmux, AgentClaude),
 		mk("limit", limit, LiveTmux, AgentClaude),
 		mk("paused", reply+stopped, LiveTmux, AgentClaude),
@@ -97,9 +97,14 @@ func TestNeeds(t *testing.T) {
 		mk("fine", reply, LiveTmux, AgentClaude),
 		mk("stopped", limit+lost, Dead, AgentClaude),
 		mk("codex", lost, LiveTmux, AgentCodex),
-	})
+	}
+	got := st.needs(all, true)
 	if len(got) != 4 || got[3].key() != "pushed out of the tail reconnect" || got[0].key() != "both reconnect" || got[1].key() != "limit resume" || !got[1].paused || got[2].key() != "paused resume" || !got[2].paused {
 		t.Fatalf("got %v", got)
+	}
+	got = st.needs(all, false)
+	if len(got) != 3 || got[0].key() != "both resume" {
+		t.Fatalf("on an account the app does not use: got %v, want the resumes only", got)
 	}
 }
 
@@ -122,5 +127,15 @@ func TestAccountReady(t *testing.T) {
 		if accountReady() != want {
 			t.Errorf("%s: want %v", conf, want)
 		}
+	}
+}
+
+func TestOnPhone(t *testing.T) {
+	if !(accountConfig{}).onPhone("clauth:work") {
+		t.Error("without a phone account every account counts")
+	}
+	c := accountConfig{Phone: "private"}
+	if !c.onPhone("clauth:private") || c.onPhone("clauth:work") {
+		t.Error("phone account not told apart")
 	}
 }

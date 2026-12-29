@@ -441,7 +441,11 @@ and restarts nothing until it matches the token in use.
 A session that is working, shows a dialog or holds a draft gets its turn later,
 for up to 24 hours. Each step is a line in `/tmp/watch.log`. With
 `"report": "ops"` in `watch.json`, that inbox gets a summary after 3 to 10
-minutes and sends it to the phone. `sessel reconnect` starts the same by hand,
+minutes and sends it to the phone. `"phone": "private"` names the clauth profile
+the Claude app is signed in to: on any other account the watch leaves Remote
+Control and the spawners alone. A session that connects under another account
+loses its earlier messages in the app when it comes back, while one that stayed
+off returns to its old entry. `sessel reconnect` starts the same by hand,
 `-n` only lists what it would do. The state is in `~/.config/sessel/account.json`.
 
 ### Session list in the Claude app

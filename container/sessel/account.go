@@ -250,7 +250,7 @@ func (n need) text() string {
 
 // needs lists what the sessions in tmux still lack, at most one thing each:
 // Remote Control first, so the phone shows the resumed turn.
-func (st *accountState) needs(sessions []*Session) []need {
+func (st *accountState) needs(sessions []*Session, onPhone bool) []need {
 	var out []need
 	for _, s := range sessions {
 		if s.AgentName() != AgentClaude || s.State != LiveTmux || s.Tmux == "" {
@@ -259,7 +259,7 @@ func (st *accountState) needs(sessions []*Session) []need {
 		t, err := readTail(s.File)
 		switch {
 		case err != nil:
-		case !s.Connected && (t.RCLost || !s.startedAt.IsZero() && s.startedAt.Before(st.Changed)):
+		case onPhone && !s.Connected && (t.RCLost || !s.startedAt.IsZero() && s.startedAt.Before(st.Changed)):
 			out = append(out, need{s, "reconnect", t.over()})
 		case t.stoppedBy(st.Changed):
 			out = append(out, need{s, "resume", t.over()})
@@ -276,7 +276,7 @@ func (st *accountState) spawnerLeft(pid int) bool {
 // accountRound is one round of sessel watch: notice a switch, then type what
 // the sessions need and restart a few spawners. Whatever is busy, shows a
 // dialog or holds a draft is tried again next round.
-func accountRound(now time.Time, reportTo string) error {
+func accountRound(now time.Time, cfg accountConfig) error {
 	st := loadAccountState()
 	before, _ := json.Marshal(st)
 	if account := currentAccount(); st.observe(account) {
@@ -284,7 +284,7 @@ func accountRound(now time.Time, reportTo string) error {
 		logf("account: switched%s, %d spawners to restart", profileLabel(), len(st.Spawners))
 	}
 	if !st.Changed.IsZero() && now.Sub(st.Changed) < accountFor {
-		st.work(now, reportTo)
+		st.work(now, cfg)
 	}
 	if after, _ := json.Marshal(st); bytes.Equal(before, after) {
 		return nil
@@ -292,11 +292,15 @@ func accountRound(now time.Time, reportTo string) error {
 	return st.save()
 }
 
-func (st *accountState) work(now time.Time, reportTo string) {
+func (st *accountState) work(now time.Time, cfg accountConfig) {
 	if st.Tried == nil {
 		st.Tried = map[string]time.Time{}
 	}
-	todo := st.needs(mustLoad().Sessions)
+	onPhone := cfg.onPhone(st.Account)
+	if !onPhone {
+		st.Spawners = nil
+	}
+	todo := st.needs(mustLoad().Sessions, onPhone)
 	left := len(todo)
 	ready := accountReady()
 	if !ready && left+len(st.Spawners) > 0 && now.Sub(st.Tried["refresh"]) >= accountRetry {
@@ -346,10 +350,10 @@ func (st *accountState) work(now time.Time, reportTo string) {
 	st.Reported = true
 	msg := st.report(todo)
 	logf("account: %s", msg)
-	if reportTo == "" {
+	if cfg.Report == "" {
 		return
 	}
-	in, err := loadInbox(reportTo, "")
+	in, err := loadInbox(cfg.Report, "")
 	if err == nil {
 		_, err = in.deliver("sessel watch: " + msg + "\n\nTell the user in one short phone notification (PushNotification). Nothing else to do.")
 	}
@@ -357,11 +361,14 @@ func (st *accountState) work(now time.Time, reportTo string) {
 		err = in.save()
 	}
 	if err != nil {
-		logf("account: report to inbox %s: %v", reportTo, err)
+		logf("account: report to inbox %s: %v", cfg.Report, err)
 	}
 }
 
 func (st *accountState) report(todo []need) string {
+	if st.Spawners == nil && st.Reconnected+st.Restarted == 0 {
+		return fmt.Sprintf("the Claude account was switched%s, which the Claude app does not use: Remote Control stays off until it is switched back. %d sessions stopped by the limit resumed.", profileLabel(), st.Resumed)
+	}
 	msg := fmt.Sprintf("the Claude account was switched%s. Remote Control reconnected in %d sessions, %d sessions stopped by the limit resumed, %d spawners restarted.",
 		profileLabel(), st.Reconnected, st.Resumed, st.Restarted)
 	var waiting []string
@@ -401,7 +408,11 @@ func cmdReconnect(args []string) error {
 	defer unlock()
 	st := &accountState{}
 	st.begin(account, time.Now(), runningSpawners())
-	for _, n := range st.needs(mustLoad().Sessions) {
+	if !loadAccountConfig(filepath.Join(configDir(), "watch.json")).onPhone(account) {
+		st.Spawners = nil
+		fmt.Println("not the account the Claude app uses, so nothing goes on Remote Control")
+	}
+	for _, n := range st.needs(mustLoad().Sessions, st.Spawners != nil) {
 		fmt.Printf("%-9s %s\n", n.what, n.s.Name())
 	}
 	fmt.Printf("%d spawners to restart\n", len(st.Spawners))

@@ -90,13 +90,24 @@ func loadSources(path string) ([]source, error) {
 	return cfg.Sources, nil
 }
 
-// reportInbox is the inbox that hears about an account switch, "" for none.
-func reportInbox(path string) string {
-	var cfg struct{ Report string }
+type accountConfig struct {
+	Report string `json:"report"` // the inbox that hears about an account switch, "" for none
+	// Phone is the clauth profile the Claude app is signed in to. On another
+	// account nothing goes on Remote Control: the app would not show it, and a
+	// session that was on another account comes back without its history.
+	Phone string `json:"phone"`
+}
+
+func loadAccountConfig(path string) accountConfig {
+	var cfg accountConfig
 	if b, err := os.ReadFile(path); err == nil {
 		json.Unmarshal(b, &cfg)
 	}
-	return cfg.Report
+	return cfg
+}
+
+func (c accountConfig) onPhone(account string) bool {
+	return c.Phone == "" || account == "clauth:"+c.Phone
 }
 
 // due says whether a source should run now: daily at src.At, else every src.Every.
@@ -166,7 +177,7 @@ func cmdWatch(args []string) error {
 			} else {
 				drainAll()
 				deliverReminders(time.Now())
-				if err := accountRound(time.Now(), reportInbox(*cfgPath)); err != nil {
+				if err := accountRound(time.Now(), loadAccountConfig(*cfgPath)); err != nil {
 					logf("account: %v", err)
 				}
 				unlock()
