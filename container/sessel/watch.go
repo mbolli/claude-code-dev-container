@@ -2,6 +2,7 @@ package main
 
 // sessel watch: every 30 seconds it delivers what waits in the inbox queues
 // and the due reminders, follows a switch of the Claude account (account.go),
+// keeps the Claude app's session list in order (phone.go),
 // and runs each source in ~/.config/sessel/watch.json that is due. A source
 // turns what it finds into a message for its inbox: "grafana" the newly
 // firing alert rules, "command" whatever a command prints.
@@ -152,6 +153,7 @@ func cmdWatch(args []string) error {
 	cfgPath := fl.String("config", filepath.Join(configDir(), "watch.json"), "the sources")
 	fl.Parse(args)
 	statePath := filepath.Join(configDir(), "watch-state.json")
+	var phone phoneSync
 	for {
 		sources, err := loadSources(*cfgPath)
 		if err != nil {
@@ -169,6 +171,9 @@ func cmdWatch(args []string) error {
 				}
 				unlock()
 			}
+		}
+		if !*dry {
+			phone.round(time.Now())
 		}
 		st := loadWatchState(statePath)
 		for _, src := range sources {

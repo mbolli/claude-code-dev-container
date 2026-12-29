@@ -427,8 +427,7 @@ clauth, the account id in `~/.claude.json`) with the last one it saw, and after
 a switch it
 
 - types `/remote-control` into each session in tmux that lost Remote Control or
-  has been without it since before the switch, then `/rename` with its own name,
-  since a new connection is titled after the conversation,
+  has been without it since before the switch,
 - tells sessions whose last turn ended on the old account's usage limit to
   continue. Claude Code continues by itself when a limit resets, but a login
   change cancels that,
@@ -444,6 +443,18 @@ for up to 24 hours. Each step is a line in `/tmp/watch.log`. With
 `"report": "ops"` in `watch.json`, that inbox gets a summary after 3 to 10
 minutes and sends it to the phone. `sessel reconnect` starts the same by hand,
 `-n` only lists what it would do. The state is in `~/.config/sessel/account.json`.
+
+### Session list in the Claude app
+
+The app titles a Remote Control connection after the conversation and keeps
+connections that were cut off as offline. Every 30 minutes `sessel watch` reads
+the list of each clauth account, gives connected sessions the title sessel
+shows, and archives this machine's connections that have been cut off for 30
+minutes. An account that refuses changes from this machine (`work` asks for a
+trusted device) is left alone. Other machines' connections and cloud sessions are left alone, and an
+archived one can be brought back in the app. This uses the stored logins and
+the API Claude Code uses itself, which is not documented: if it changes, the
+watch logs one `phone:` line and the rest keeps working.
 
 ### Reminders
 

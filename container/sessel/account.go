@@ -326,9 +326,6 @@ func (st *accountState) work(now time.Time, reportTo string) {
 		logf("account: %s %s", n.what, n.s.Name())
 		if n.what == "reconnect" {
 			st.Reconnected++
-			if err := nameOnPhone(n.s, in); err != nil {
-				logf("account: title of %s: %v", n.s.Name(), err)
-			}
 		} else {
 			st.Resumed++
 		}
@@ -362,26 +359,6 @@ func (st *accountState) work(now time.Time, reportTo string) {
 	if err != nil {
 		logf("account: report to inbox %s: %v", reportTo, err)
 	}
-}
-
-// nameOnPhone gives a new Remote Control connection the session's name; it
-// starts out titled after the conversation. /remote-control NAME does not do
-// it: Claude Code 2.1.358 sends the name as a prompt.
-func nameOnPhone(s *Session, in *inbox) error {
-	if s.UserName == "" {
-		return nil
-	}
-	for i := 0; liveRegistry()[s.PID].BridgeSessionID == ""; i++ {
-		if i == 20 {
-			return fmt.Errorf("not connected after 10 seconds")
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	how, ok, err := in.try("/rename " + s.UserName)
-	if err == nil && !ok {
-		err = fmt.Errorf("%s", how)
-	}
-	return err
 }
 
 func (st *accountState) report(todo []need) string {
