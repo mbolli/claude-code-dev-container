@@ -83,16 +83,22 @@ func TestNeeds(t *testing.T) {
 		}
 		return &Session{UUID: id, File: f, State: state, Tmux: "x:@1.%1", Agent: agent}
 	}
+	started := func(s *Session, connected bool) *Session {
+		s.startedAt, s.Connected = time.Date(2026, 12, 27, 4, 0, 0, 0, time.UTC), connected
+		return s
+	}
 	st := &accountState{Changed: time.Date(2026, 12, 27, 15, 27, 0, 0, time.UTC)}
 	got := st.needs([]*Session{
 		mk("both", limit+lost, LiveTmux, AgentClaude),
 		mk("limit", limit, LiveTmux, AgentClaude),
 		mk("paused", reply+stopped, LiveTmux, AgentClaude),
+		started(mk("pushed out of the tail", reply, LiveTmux, AgentClaude), false),
+		started(mk("connected", lost, LiveTmux, AgentClaude), true),
 		mk("fine", reply, LiveTmux, AgentClaude),
 		mk("stopped", limit+lost, Dead, AgentClaude),
 		mk("codex", lost, LiveTmux, AgentCodex),
 	})
-	if len(got) != 3 || got[0].key() != "both reconnect" || got[1].key() != "limit resume" || !got[1].paused || got[2].key() != "paused resume" || !got[2].paused {
+	if len(got) != 4 || got[3].key() != "pushed out of the tail reconnect" || got[0].key() != "both reconnect" || got[1].key() != "limit resume" || !got[1].paused || got[2].key() != "paused resume" || !got[2].paused {
 		t.Fatalf("got %v", got)
 	}
 }

@@ -20,7 +20,7 @@ const usage = `sessel: Claude Code, Codex and Antigravity sessions on this conta
   sessel resolve <id>                     uuid, cwd, state (dead|tmux|outside), tmux target, agent
   sessel json                             every session, for tools
   sessel peek <id>                        what the session was about and where it stopped
-  sessel rename <id> <title>              set a title, as /rename does
+  sessel rename <id> <title>              set a title (a running one in tmux gets /rename typed in)
   sessel keep-name <id> <name>            store a stopped session's name (a resume keeps the one you gave it)
   sessel rm [-n] [-f] <id>...             delete for real (-n: only list, -f: no prompt)
   sessel new [-agent claude|codex|agy] [<agent>:]<name>

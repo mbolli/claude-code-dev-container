@@ -191,13 +191,26 @@ func (st *Store) Delete(s *Session) error {
 }
 
 // Rename sets a session's title. A running session holds its title in memory
-// and would write it back over this.
+// and would write it back over this, so one in tmux gets /rename typed in, which
+// also sets the title on the phone.
 func Rename(s *Session, title string) error {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return fmt.Errorf("empty title")
 	}
 	if alive(s.PID, s.procStart) || s.Locked {
+		if s.AgentName() == AgentClaude && s.State == LiveTmux {
+			unlock, err := lockState()
+			if err != nil {
+				return err
+			}
+			defer unlock()
+			how, ok, err := sessionTarget(s).try("/rename " + oneLine(title, 200))
+			if err == nil && !ok {
+				err = fmt.Errorf("%s was not renamed (%s), try again when it is free", s.UUID[:8], strings.TrimPrefix(how, "queued: "))
+			}
+			return err
+		}
 		if s.AgentName() == AgentClaude {
 			return fmt.Errorf("%s is running and would overwrite this, use /rename inside it", s.UUID[:8])
 		}

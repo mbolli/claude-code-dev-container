@@ -115,6 +115,8 @@ type Session struct {
 	LastName    string    `json:"lastName,omitempty"`    // the newest registry record's name, also once it stopped
 	UserName    string    `json:"userName,omitempty"`    // the newest name the user gave it (claude --name, /rename)
 	Locked      bool      `json:"-"`                     // Codex thread-writer lock is held by a live process
+	Connected   bool      `json:"connected,omitempty"`   // the running process is on Remote Control
+	startedAt   time.Time // of the running process
 	procStart   string    // re-checked before signalling PID
 }
 
@@ -170,6 +172,7 @@ type regRecord struct {
 	NameSource string `json:"nameSource"`      // user, derived or auto
 	StatusAt   int64  `json:"statusUpdatedAt"` // ms
 	UpdatedAt  int64  `json:"updatedAt"`
+	StartedAt  int64  `json:"startedAt"` // ms
 	file       string
 }
 
@@ -288,6 +291,9 @@ func (st *Store) session(path string, fi os.FileInfo, m meta) *Session {
 			s.UserName = r.Name
 		}
 	}
+	if s.UserName != "" && s.TitleSource != "custom" {
+		s.Title, s.TitleSource = s.UserName, "name"
+	}
 	// Transcript entries have no timestamp; the last one written is the newest.
 	for i := len(m.Bridges) - 1; i >= 0; i-- {
 		s.Bridges = appendUnique(s.Bridges, m.Bridges[i])
@@ -296,7 +302,10 @@ func (st *Store) session(path string, fi os.FileInfo, m meta) *Session {
 	for _, r := range recs {
 		if alive(r.PID, r.ProcStart) {
 			s.PID, s.procStart, s.Busy, s.LiveName = r.PID, r.ProcStart, r.Status == "busy", r.Name
-			s.Waiting = r.Status == "waiting"
+			s.Waiting, s.Connected = r.Status == "waiting", r.Bridge != ""
+			if r.StartedAt > 0 {
+				s.startedAt = time.UnixMilli(r.StartedAt)
+			}
 			if r.StatusAt > 0 {
 				s.StatusSince = time.UnixMilli(r.StatusAt)
 			}

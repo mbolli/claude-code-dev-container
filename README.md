@@ -426,8 +426,9 @@ with the old account. `sessel watch` compares clauth's active profile (without
 clauth, the account id in `~/.claude.json`) with the last one it saw, and after
 a switch it
 
-- types `/remote-control` into each session in tmux whose transcript says Remote
-  Control was disconnected by the switch,
+- types `/remote-control` into each session in tmux that lost Remote Control or
+  has been without it since before the switch, then `/rename` with its own name,
+  since a new connection is titled after the conversation,
 - tells sessions whose last turn ended on the old account's usage limit to
   continue. Claude Code continues by itself when a limit resets, but a login
   change cancels that,
